@@ -678,9 +678,12 @@ static void start_play_now(const Game &g) {   /* (ATIV_LAUNCHER: the game's menu
 	Step s = step("Running " + g.name, vitarecomp({"run", g.id})); s.env.push_back("ATIV_LAUNCHER=1");
 	task_start("Playing " + g.name, "play", g.id, {r, s});
 }
-static void start_ipa(const Game &g) {   /* iPhone and iPad (vitarecomp ipa, docs/developers.md): its build brought up to date first, as Play does */
+static std::string g_ipa_game, g_ipa_destination, g_ipa_completed;
+static void start_ipa(const Game &g, const std::string &destination = "") {   /* iPhone and iPad (vitarecomp ipa, docs/developers.md): its build brought up to date first, as Play does */
 	Step r = step("Checking " + g.name + "'s build is up to date", vitarecomp({"ready", g.id}));
-	Step s = step("Making " + g.name + " an iPhone and iPad app", vitarecomp({"ipa", g.id}));
+	Step s = step("Making " + g.name + " an iPhone and iPad app", destination.empty() ? vitarecomp({"ipa", g.id}) : vitarecomp({"ipa", g.id, "--out", destination}));
+	g_ipa_destination = destination.empty() ? g_dump + "/decrypted/" + g.id + "/recomp/ios" : destination;
+	g_ipa_completed.clear();
 	task_start("Making " + g.name + " an iPhone and iPad app", "ipa", g.id, {r, s});
 }
 
@@ -2034,9 +2037,15 @@ static void game_card(const Game &g, float w, float name_h) {
 		if (ImGui::MenuItem(g.built ? "Rebuild" : "Build")) start_build(g);
 		ImGui::EndDisabled();
 		ImGui::BeginDisabled(busy || !g.imported);
-		if (ImGui::MenuItem("Build for iPhone / iPad…")) start_ipa(g);   /* (an iOS app: the .ipa a sideloader or Xcode installs) */
+		if (ImGui::MenuItem("Build for iPhone / iPad…")) {
+			g_ipa_game = g.id;
+			if (g_ipa_destination.empty()) {
+				const char *downloads = SDL_GetUserFolder(SDL_FOLDER_DOWNLOADS);
+				g_ipa_destination = downloads && *downloads ? std::string(downloads) + "/Nativ Exports" : g_dump + "/exports";
+			}
+		}   /* (an iOS app: the .ipa a sideloader or Xcode installs) */
 		ImGui::EndDisabled();
-		if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Exports recomp/ios/<game>.ipa for a sideloader to sign and install.\nWindows: run Setup iOS export.cmd once with your iPhoneOS SDK.\nMac: prepare the iOS toolchain with runtime/platform/ios/setup-toolchain.sh and install Xcode.\nSupports paired controllers and on-screen controls.");
+		if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Choose where to save the IPA for a sideloader to sign and install.\nWindows: run Setup iOS export.cmd once with your iPhoneOS SDK.\nMac: prepare the iOS toolchain with runtime/platform/ios/setup-toolchain.sh and install Xcode.\nSupports paired controllers and on-screen controls.");
 		ImGui::BeginDisabled(!g.imported);
 		if (ImGui::MenuItem("Game settings…")) { make_dir(g_dump + "/decrypted/" + g.id + "/recomp"); g_game_settings = g.id; }
 		ImGui::EndDisabled();
@@ -2194,6 +2203,10 @@ static void hub_ui(SDL_Window *win) {
 	}
 	if (busy) { if (ImGui::Button("Cancel")) task_cancel(); ImGui::SameLine(); }
 	if (ImGui::Button(g_drawer ? "Hide log" : "Show log")) g_drawer = !g_drawer;
+	if (!g_ipa_completed.empty()) {
+		if (ImGui::Button("Open export folder")) open_folder(g_ipa_completed);
+		ImGui::SameLine(); ImGui::TextWrapped("IPA exported to %s", g_ipa_completed.c_str());
+	}
 	if (g_drawer) {
 		if (ImGui::Button("Copy log")) {
 			std::string copy; { std::lock_guard<std::mutex> l(g_log_lock); copy = g_log; }
@@ -2206,6 +2219,21 @@ static void hub_ui(SDL_Window *win) {
 		if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 4) ImGui::SetScrollHereY(1.0f);   /* follow the end unless scrolled up */
 		ImGui::EndChild();
 		ImGui::PopStyleColor();
+	}
+
+	if (!g_ipa_game.empty() && !ImGui::IsPopupOpen("Export for iPhone / iPad")) ImGui::OpenPopup("Export for iPhone / iPad");
+	ImGui::SetNextWindowSize(ImVec2(38 * em, 0), ImGuiCond_Appearing);
+	if (ImGui::BeginPopupModal("Export for iPhone / iPad", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+		ImGui::TextWrapped("Choose where to save the IPA. Use your sideloader to sign and install it.");
+		if (path_row("##ipa_destination", g_ipa_destination, "Export folder")) pick_folder(win, &g_ipa_destination);
+		ImGui::BeginDisabled(g_task.running || g_ipa_destination.empty());
+		if (ImGui::Button("Export IPA")) {
+			for (const Game &g : g_games) if (g.id == g_ipa_game) { start_ipa(g, g_ipa_destination); break; }
+			g_ipa_game.clear(); ImGui::CloseCurrentPopup();
+		}
+		ImGui::EndDisabled(); ImGui::SameLine();
+		if (ImGui::Button("Cancel")) { g_ipa_game.clear(); ImGui::CloseCurrentPopup(); }
+		ImGui::EndPopup();
 	}
 
 	/* Add a game, as its own dialog */
@@ -2529,7 +2557,7 @@ int main(int argc, char **argv) {
 			library_scan();
 			if (g_task.kind == "scan" && g_task.ok) scan_load(scan_file());
 			if (g_task.kind == "report" && g_task.ok) open_folder(g_dump + "/reports");
-			if (g_task.kind == "ipa" && g_task.ok) open_folder(g_dump + "/decrypted/" + g_task.game + "/recomp/ios");   /* (the .ipa, shown where it is: a sideloader takes it from there) */
+			if (g_task.kind == "ipa" && g_task.ok) { g_ipa_completed = g_ipa_destination; open_folder(g_ipa_completed); }   /* (the .ipa, shown where it is: a sideloader takes it from there) */
 			if (g_task.kind == "library" && g_task.ok && g_prefs["portable_pending"] == "1") {   /* (Make this install portable: the marker, now the library is here) */
 				if (FILE *o = fopen((g_root + "/portable.txt").c_str(), "w")) { fputs("Project Nativ keeps its library and settings in this folder (library, settings).\n", o); fclose(o); }
 				prefs_set("portable_pending", ""); set_env("ATIV_PREFS", pref_dir()); set_env("RECOMP_SETTINGS_SHARED", pref_dir() + "settings.ini");

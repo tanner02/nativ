@@ -732,7 +732,7 @@ def cmd_build(g, mode):
         with open(os.path.join(g.OUT, ".built_version"), "w", newline="\n") as f: f.write(tools_version() + "\n")
 
 
-def cmd_ipa(g):
+def cmd_ipa(g, output=None):
     # the game as an iOS app (iPhone, iPad), played natively with no emulator and no JIT: built for the device (runtime/build.py
     # TARGET=ios) and made an .ipa by pipeline/ipa.py. iOS starts an app with no arguments and no environment, so what `vitarecomp
     # run` gives a session is built into the program instead: the arguments (RECOMP_BUILTIN_ARGS: the image in the bundle, its entry,
@@ -759,7 +759,7 @@ def cmd_ipa(g):
                  {"RECOMP_CFLAGS": " ".join(x for x in (ENV.get("RECOMP_CFLAGS") or "", pgo_flags) if x)} if pgo_flags else {})
     base, exe = os.path.join(g.OUT, g.BASE), g.BASE + "_ios"
     run([PY, os.path.join(RUNTIME, "build.py"), base, os.path.join(g.OUT, exe)] + [os.path.join(g.OUT, "mod_" + m) for m in g.MODS], env=e)
-    out = os.path.join(g.OUT, "ios"); os.makedirs(out, exist_ok=True)
+    out = os.path.abspath(output) if output else os.path.join(g.OUT, "ios"); os.makedirs(out, exist_ok=True)
     say(f"{g.T}: the app -- fs/app0 is copied into it, whole")
     # the app's build number: the game's version where the pack's name for it is a plain number (CFBundleVersion's letters), else 1
     version = g.VERSION if g.VERSION and re.fullmatch(r"[0-9.]+", g.VERSION) else "1"
@@ -1231,7 +1231,11 @@ def main(argv):
     elif cmd == "analyze": cmd_analyze(g)
     elif cmd == "recompile": cmd_recompile(g)
     elif cmd == "build": cmd_build(g, arg3)
-    elif cmd == "ipa": cmd_ipa(g)
+    elif cmd == "ipa":
+        rest = argv[2:]
+        if rest and (len(rest) != 2 or rest[0] != "--out" or not rest[1].strip()):
+            die("usage: vitarecomp ipa <game> [--out <folder>]")
+        cmd_ipa(g, rest[1] if rest else None)
     elif cmd == "ready": cmd_ready(g)
     elif cmd == "run": cmd_run(g, arg3)
     elif cmd == "test": cmd_test(g)
