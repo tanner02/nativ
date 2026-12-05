@@ -49,7 +49,9 @@ jobs:
       - name: Package launcher and runtime
         env:
           PYTHON: python
-        run: bash -x dev/macos-install.sh "$RUNNER_TEMP/nativ-package"
+        run: |
+          export PKG_CONFIG_PATH="$ATIV_MAC_TOOLCHAIN/SDL3/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
+          bash dev/macos-install.sh "$RUNNER_TEMP/nativ-package"
       - name: Verify and create disk image
         shell: bash
         run: |
