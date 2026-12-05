@@ -42,10 +42,14 @@ jobs:
           key: mac-arm64-toolchain-${{ hashFiles('runtime/platform/macos/setup-toolchain.sh') }}
       - name: Build pinned macOS dependencies
         run: bash runtime/platform/macos/setup-toolchain.sh
+      - uses: actions/cache/save@v4
+        with:
+          path: mac-toolchain
+          key: mac-arm64-toolchain-${{ hashFiles('runtime/platform/macos/setup-toolchain.sh') }}
       - name: Package launcher and runtime
         env:
           PYTHON: python
-        run: bash dev/macos-install.sh "$RUNNER_TEMP/nativ-package"
+        run: bash -x dev/macos-install.sh "$RUNNER_TEMP/nativ-package"
       - name: Verify and create disk image
         shell: bash
         run: |
