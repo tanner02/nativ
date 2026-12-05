@@ -1,0 +1,84 @@
+name: Build macOS release
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to package
+        required: true
+        default: ios-v0.1.0
+permissions:
+  contents: write
+concurrency:
+  group: release-macos-${{ inputs.tag }}
+  cancel-in-progress: false
+jobs:
+  package:
+    if: github.repository == 'tanner02/nativ'
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      RELEASE_TAG: ${{ inputs.tag }}
+      NATIV_RELEASES: tanner02/nativ
+      ATIV_MAC_TOOLCHAIN: ${{ github.workspace }}/mac-toolchain
+    steps:
+      - name: Validate tag
+        run: '[[ "$RELEASE_TAG" =~ ^ios-v[0-9]+\.[0-9]+\.[0-9]+$ ]]'
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Prepare builder
+        run: |
+          test "$(uname -m)" = arm64
+          brew install cmake ninja pkg-config
+          python -m pip install -r requirements.txt
+      - name: Build pinned macOS dependencies
+        run: bash runtime/platform/macos/setup-toolchain.sh
+      - name: Package launcher and runtime
+        env:
+          PYTHON: python
+        run: bash dev/macos-install.sh "$RUNNER_TEMP/nativ-package"
+      - name: Verify and create disk image
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP="$RUNNER_TEMP/nativ-package/Project Nativ.app"
+          export APP
+          python - <<'PY'
+          import os, pathlib, plistlib, subprocess
+          app = pathlib.Path(os.environ['APP'])
+          root = app / 'Contents/Resources'
+          tag = os.environ['RELEASE_TAG']
+          assert (root / 'version.txt').read_text().strip() == tag
+          for name in ['pipeline/ipa.py', 'runtime/platform/ios/setup-toolchain.sh',
+                       'runtime/platform/ios_motion.m', 'runtime/platform/ios_motion_axes.h']:
+              assert (root / name).is_file(), name
+          assert 'Build for iPhone / iPad' in (root / 'launcher/hub.cpp').read_text()
+          assert not (root / 'dump').exists()
+          assert not list(root.rglob('*.ipa'))
+          help_text = subprocess.check_output([str(root/'python/bin/python3'),
+              str(root/'pipeline/vitarecomp.py'), '--help'], text=True)
+          assert 'ipa' in help_text
+          plist = app / 'Contents/Info.plist'
+          data = plistlib.loads(plist.read_bytes())
+          data['CFBundleShortVersionString'] = data['CFBundleVersion'] = tag.removeprefix('ios-v')
+          plist.write_bytes(plistlib.dumps(data))
+          PY
+          lipo -verify_arch arm64 "$APP/Contents/MacOS/Project Nativ"
+          lipo -verify_arch arm64 "$APP/Contents/MacOS/libSDL3.0.dylib"
+          codesign --force --deep --sign - "$APP"
+          codesign --verify --deep --strict "$APP"
+          mkdir -p "$RUNNER_TEMP/nativ-dmg" "$RUNNER_TEMP/release-assets"
+          ditto "$APP" "$RUNNER_TEMP/nativ-dmg/Project Nativ.app"
+          ln -s /Applications "$RUNNER_TEMP/nativ-dmg/Applications"
+          hdiutil create -quiet -volname 'Project Nativ' -srcfolder "$RUNNER_TEMP/nativ-dmg" \
+            -format UDZO "$RUNNER_TEMP/release-assets/ProjectNativ-$RELEASE_TAG-macos-arm64.dmg"
+          cd "$RUNNER_TEMP/release-assets"
+          shasum -a 256 ./*.dmg > SHA256SUMS-macos-arm64.txt
+      - name: Attach downloads to existing release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$RELEASE_TAG" "$RUNNER_TEMP/release-assets/"* --repo "$GITHUB_REPOSITORY" --clobber
