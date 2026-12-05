@@ -47,7 +47,7 @@ player's machine needs nothing else. Each sits in the install with its licence (
 | [Python](https://www.python.org), from [python-build-standalone](https://github.com/astral-sh/python-build-standalone) | 3.13.17 | PSF, and its parts' own | `python/` |
 | [Capstone](https://www.capstone-engine.org) | 5.0.9 | BSD 3-clause | `python/`, installed by pip with its licence |
 | [PyCryptodome](https://www.pycryptodome.org) | 3.24.0 | BSD 2-clause, parts public domain | `python/`, installed by pip with its licence |
-| [Pillow](https://python-pillow.org) | 12.0.0 | HPND and its components’ licences | `python/`, installed by pip with its licences |
+| [Pillow](https://python-pillow.org) | 12.0.0 | MIT-CMU and its components’ licences | `python/`, installed by pip with its licences |
 
 Nativ links FFmpeg's libraries into each game on the player's own machine, from these unmodified builds. On macOS,
 Apple's Command Line Tools (the compiler and SDK) come from Apple and are not part of Nativ.

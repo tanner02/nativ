@@ -18,6 +18,23 @@ import ipa
 
 
 class ExportTests(unittest.TestCase):
+    def test_sdk_zip_links_are_materialized_and_escaping_links_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp); archive = root/'sdk.zip'
+            def link(z, name, target):
+                info = zipfile.ZipInfo(name); info.create_system = 3
+                info.external_attr = (stat.S_IFLNK | 0o777) << 16
+                z.writestr(info, target)
+            with zipfile.ZipFile(archive, 'w') as z:
+                z.writestr('Test.sdk/usr/lib/libSystem.tbd', 'stub')
+                z.writestr('Test.sdk/usr/include/pthread/pthread.h', 'real header')
+                link(z, 'Test.sdk/usr/include/pthread.h', 'pthread/pthread.h')
+            sdk = ios_tools.extract_sdk(archive, root/'extracted')
+            self.assertEqual((sdk/'usr/include/pthread.h').read_text(), 'real header')
+            self.assertFalse((sdk/'usr/include/pthread.h').is_symlink())
+            with zipfile.ZipFile(archive, 'w') as z: link(z, 'escape', '../outside')
+            with self.assertRaises(ValueError): ios_tools.extract_sdk(archive, root/'unsafe')
+
     def test_failed_archive_keeps_previous_ipa(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp); app = root/'Game.app'; app.mkdir()

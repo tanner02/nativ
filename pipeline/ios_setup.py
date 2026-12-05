@@ -7,7 +7,7 @@ from ios_tools import setup
 
 if __name__ == '__main__':
     try:
-        sdk = sys.argv[1] if len(sys.argv) > 1 else input('Path to your extracted iPhoneOS SDK folder: ')
+        sdk = sys.argv[1] if len(sys.argv) > 1 else input('Path to your iPhoneOS SDK folder or ZIP: ')
         setup(sdk.strip().strip('"'), sys.argv[2] if len(sys.argv) > 2 else None)
     except (OSError, ValueError) as exc:
         raise SystemExit(f'iOS setup: {exc}')

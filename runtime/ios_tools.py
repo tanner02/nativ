@@ -5,6 +5,8 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import stat
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -66,7 +68,43 @@ def response_args(argv, path):
     Path(path).write_text('\n'.join(quote(arg) for arg in argv[1:]) + '\n', encoding='utf-8')
     return [argv[0], '@' + str(path)]
 
+def extract_sdk(archive, destination):
+    """Materialize Unix SDK links as ordinary files; Windows ZIP tools lose them."""
+    root = Path(destination).resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    def inside(name):
+        path = (root / name).resolve()
+        if not path.is_relative_to(root) or ':' in str(name) or '\\' in str(name):
+            raise ValueError(f'unsafe SDK archive path: {name}')
+        return path
+    links = {}
+    with zipfile.ZipFile(archive) as source:
+        for info in source.infolist():
+            path = inside(info.filename)
+            if info.is_dir(): path.mkdir(parents=True, exist_ok=True); continue
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if stat.S_ISLNK(info.external_attr >> 16):
+                target = source.read(info).decode('utf-8')
+                links[path] = inside((path.parent / target).relative_to(root))
+            else:
+                with source.open(info) as src, path.open('wb') as dst: shutil.copyfileobj(src, dst)
+    while links:
+        progress = False
+        for path, target in list(links.items()):
+            if target in links or not target.exists(): continue
+            if target.is_dir():
+                if any(p.is_relative_to(target) for p in links): continue
+                shutil.copytree(target, path, dirs_exist_ok=True)
+            else: shutil.copyfile(target, path)
+            del links[path]; progress = True
+        if not progress: raise ValueError('SDK archive contains broken or cyclic links')
+    sdks = [p for p in root.rglob('*.sdk') if (p/'usr/lib/libSystem.tbd').is_file()]
+    if len(sdks) != 1: raise ValueError('SDK archive must contain exactly one complete .sdk folder')
+    return sdks[0]
+
 def setup(sdk, llvm=None):
+    if Path(sdk).suffix.lower() == '.zip':
+        sdk = extract_sdk(sdk, config_path().parent / 'SDK' / Path(sdk).stem)
     values = {'sdk': str(Path(sdk).resolve())}
     if llvm: values['llvm'] = str(Path(llvm).resolve())
     path = config_path(); path.parent.mkdir(parents=True, exist_ok=True)
