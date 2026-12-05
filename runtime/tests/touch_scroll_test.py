@@ -4,6 +4,12 @@ from pathlib import Path
 import subprocess,tempfile,os
 root=Path(__file__).resolve().parents[2]
 code=r'''
+#include "imgui.h"
+#include "imgui_internal.h"
+#include <SDL3/SDL_events.h>
+#include <cmath>
+// Match the Windows compatibility shim: a method must not collide with it.
+#define sync() ((void)0)
 #include "touch_scroll.h"
 #include <cassert>
 #include <cstdio>

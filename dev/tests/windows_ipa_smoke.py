@@ -18,6 +18,12 @@ GuestFn recomp_lookup(uint32_t a) { (void)a; return 0; }
 const char *recomp_import_name(uint32_t a) { (void)a; return 0; }
 int recomp_is_arm(uint32_t a) { (void)a; return 0; }
 ''')
+# The launcher builds a Windows runtime before IPA export; exercise that target too.
+# Its compatibility macros differ from iOS (notably the POSIX sync() shim).
+subprocess.run([sys.executable, str(root/'runtime/build.py'), str(source.with_suffix('')),
+                str(folder/'game_windows.exe')],
+               env=dict(os.environ, TARGET='windows', JOBS='2'), check=True)
+assert (folder/'game_windows.exe').read_bytes()[:2] == b'MZ'
 env = dict(os.environ, TARGET='ios', JOBS='2')
 subprocess.run([sys.executable, str(root/'runtime/build.py'), str(source.with_suffix('')),
                 str(folder/'game_ios')], env=env, check=True)

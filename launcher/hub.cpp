@@ -379,12 +379,15 @@ static std::string g_log;
 static std::atomic<bool> g_refresh{false};   /* a task ended: the library's states may have changed */
 static std::string g_failed;                  /* the last task that failed, for the banner (empty: none) */
 static bool g_drawer;                         /* the activity drawer open (the whole log) */
-static std::string g_log_file;                /* <prefs>/launcher.log: the log as each task ends, for a bug report (the launcher
+static std::string g_log_file;                /* <prefs>/launcher.log: output saved as it arrives, for a bug report (the launcher
                                                * before this one: launcher.prev.log) */
 
 static void log_append(const char *s, size_t n) {
 	std::lock_guard<std::mutex> l(g_log_lock);
 	g_log.append(s, n);
+	if (!g_log_file.empty()) {
+		if (FILE *f = fopen(g_log_file.c_str(), "ab")) { fwrite(s, 1, n, f); fclose(f); }
+	}
 	if (g_log.size() > (1u << 20)) { size_t cut = g_log.size() - (1u << 19); g_log.erase(0, cut); g_task.log_from = g_task.log_from > cut ? g_task.log_from - cut : 0; }
 }
 static void log_append(const std::string &s) { log_append(s.data(), s.size()); }
@@ -392,7 +395,8 @@ static void task_start(const std::string &name, const std::string &kind, const s
 	if (g_task.running) return;
 	if (g_task.reader.joinable()) g_task.reader.join();
 	g_failed.clear();
-	{ std::lock_guard<std::mutex> l(g_log_lock); g_log += "\n== " + name + "\n"; g_task.log_from = g_log.size(); }
+	log_append("\n== " + name + "\n");
+	{ std::lock_guard<std::mutex> l(g_log_lock); g_task.log_from = g_log.size(); }
 	g_task.name = name; g_task.kind = kind; g_task.game = game; g_task.ok = false; g_task.cancelled = false; g_task.running = true;
 	g_task.games.clear(); if (!game.empty()) g_task.games.push_back(game);
 	g_task.reader = std::thread([steps = std::move(steps), name]() {
@@ -417,10 +421,6 @@ static void task_start(const std::string &name, const std::string &kind, const s
 		char end[96]; int m = snprintf(end, sizeof end, "== %s (exit %d)\n", stopped ? "stopped" : "done", stopped ? -1 : last);
 		log_append(end, (size_t)m);
 		if (!g_task.ok && !stopped) g_failed = name;
-		if (!g_log_file.empty()) {
-			std::string copy; { std::lock_guard<std::mutex> l(g_log_lock); copy = g_log; }
-			if (FILE *f = fopen(g_log_file.c_str(), "wb")) { fwrite(copy.data(), 1, copy.size(), f); fclose(f); }
-		}
 		g_task.running = false;
 		g_refresh = true;
 	});
@@ -2195,6 +2195,12 @@ static void hub_ui(SDL_Window *win) {
 	if (busy) { if (ImGui::Button("Cancel")) task_cancel(); ImGui::SameLine(); }
 	if (ImGui::Button(g_drawer ? "Hide log" : "Show log")) g_drawer = !g_drawer;
 	if (g_drawer) {
+		ImGui::SameLine();
+		if (ImGui::Button("Copy log")) {
+			std::string copy; { std::lock_guard<std::mutex> l(g_log_lock); copy = g_log; }
+			SDL_SetClipboardText(copy.c_str());
+		}
+		if (!g_log_file.empty() && exists(g_log_file)) { ImGui::SameLine(); ImGui::TextDisabled("Saved to launcher.log"); if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", g_log_file.c_str()); }
 		ImGui::PushStyleColor(ImGuiCol_ChildBg, ui::surface);
 		ImGui::BeginChild("log", ImVec2(0, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding);
 		{ std::lock_guard<std::mutex> l(g_log_lock); ImGui::PushStyleColor(ImGuiCol_Text, ui::muted); ImGui::TextUnformatted(g_log.c_str(), g_log.c_str() + g_log.size()); ImGui::PopStyleColor(); }

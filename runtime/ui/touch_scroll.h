@@ -22,7 +22,7 @@ struct NativTouchScroll {
  }
  /* Opening the menu can race SDL's synthetic mouse-down from the touch
   * that opened it. Drop old pointer events before accepting menu gestures. */
- void sync(bool enabled) {
+ void sync_enabled(bool enabled) {
   if (enabled==enabled_last) return;
   cancel();enabled_last=enabled;
   if (enabled) {
@@ -42,7 +42,7 @@ struct NativTouchScroll {
   position=next;dirty=true;
  }
  bool event(const SDL_Event &e,bool enabled) {
-  sync(enabled);
+  sync_enabled(enabled);
   if (!enabled) return false;
   if (e.type==SDL_EVENT_WINDOW_FOCUS_LOST || e.type==SDL_EVENT_WINDOW_HIDDEN) { cancel();return false; }
   /* SDL synthesizes these from the same finger; our classified pointer events
@@ -97,7 +97,7 @@ struct NativTouchScroll {
   return true;
  }
  void frame(float dt,bool enabled) {
-  sync(enabled);
+  sync_enabled(enabled);
   if (!enabled) { cancel();return; }
   if (!target) return;
   if (!target->WasActive && !target->Active) { cancel();return; }
