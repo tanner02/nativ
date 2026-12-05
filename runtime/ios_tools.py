@@ -68,6 +68,18 @@ def response_args(argv, path):
     Path(path).write_text('\n'.join(quote(arg) for arg in argv[1:]) + '\n', encoding='utf-8')
     return [argv[0], '@' + str(path)]
 
+def macho_link_args(linker, sdk, minimum, objects, libraries, output):
+    # Drive Mach-O LLD directly: some Windows clang distributions compile Darwin
+    # objects but do not supply Apple's architecture/platform linker defaults.
+    settings = Path(sdk) / 'SDKSettings.json'
+    version = json.loads(settings.read_text(encoding='utf-8')).get('Version', '')
+    if not re.fullmatch(r'\d+(?:\.\d+){0,2}', version):
+        raise ValueError(f'Cannot determine iPhoneOS SDK version from {settings}')
+    return [str(linker), '-arch', 'arm64', '-platform_version', 'ios', str(minimum), version,
+            '-syslibroot', str(sdk), '-L' + str(Path(sdk)/'usr/lib'),
+            '-F' + str(Path(sdk)/'System/Library/Frameworks'),
+            '-o', str(output), *objects, *libraries, '-lobjc', '-lSystem', '-adhoc_codesign']
+
 def extract_sdk(archive, destination):
     """Materialize Unix SDK links as ordinary files; Windows ZIP tools lose them."""
     root = Path(destination).resolve()

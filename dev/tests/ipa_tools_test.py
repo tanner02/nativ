@@ -18,6 +18,16 @@ import ipa
 
 
 class ExportTests(unittest.TestCase):
+    def test_macho_link_has_explicit_device_architecture_and_platform(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sdk = Path(tmp); (sdk/'SDKSettings.json').write_text('{"Version":"26.2"}')
+            args = ios_tools.macho_link_args('ld64.lld.exe', sdk, '15.0', ['game.o'], ['-lc++'], 'game_ios')
+            self.assertEqual(args[1:7], ['-arch', 'arm64', '-platform_version', 'ios', '15.0', '26.2'])
+            self.assertIn('-syslibroot', args)
+            self.assertIn('-adhoc_codesign', args)
+            self.assertNotIn('-static', args)
+            self.assertNotIn('-lmingw32', args)
+
     def test_sdk_zip_links_are_materialized_and_escaping_links_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp); archive = root/'sdk.zip'

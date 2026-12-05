@@ -443,8 +443,9 @@ def main(argv):
     if hwork: say(f"  {len(hwork)} of the runtime's {len(hobjs)} files compiled")
     link = [CC] + FLAGS + hobjs + objs + sdl_libs + link_x + CXXLIB + LIBS + ["-o", OUT]
     if IOS and HOSTED_WINDOWS:
-        from ios_tools import response_args
-        link += ["-fuse-ld=" + ios_linker, "-Wl,-adhoc_codesign", "-lobjc", "-lSystem"]
+        from ios_tools import response_args, macho_link_args
+        link = macho_link_args(ios_linker, windows_sdk, MIN, hobjs + objs,
+                               sdl_libs + link_x + CXXLIB + LIBS, OUT)
         link = response_args(link, os.path.join(OBJ, "ios-link.rsp"))
     sys.stdout.flush()
     r = subprocess.run(link)
