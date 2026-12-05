@@ -85,7 +85,7 @@ def extract_sdk(archive, destination):
             path.parent.mkdir(parents=True, exist_ok=True)
             if stat.S_ISLNK(info.external_attr >> 16):
                 target = source.read(info).decode('utf-8')
-                links[path] = inside((path.parent / target).relative_to(root))
+                links[path] = inside((path.parent / target).relative_to(root).as_posix())
             else:
                 with source.open(info) as src, path.open('wb') as dst: shutil.copyfileobj(src, dst)
     while links:
