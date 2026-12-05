@@ -389,6 +389,8 @@ def main(argv):
     # another in the link (the idea of contributor PR #73). The game's built-in settings (ENVDEF) go only to the files
     # that read them, so a change to its RUN_ENV recompiles those alone.
     extras = SPIRV_CROSS + AVCODEC + CURL + EXTRA
+    if IOS:
+        extras += [os.path.join(RT, "platform", "ios_motion.m"), "-framework", "CoreMotion", "-framework", "UIKit", "-framework", "Foundation"]
     srcs_h, cflags_x, link_x, i = [], [], [], 0
     while i < len(extras):
         a = extras[i]

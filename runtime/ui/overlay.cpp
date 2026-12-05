@@ -87,6 +87,7 @@ int window_get_fullscreen(void); void window_set_fullscreen(int on);
 int window_raw_look(void); void window_set_raw_look(int on);
 int window_controls_count(void);
 int window_gyro_present(void);
+int window_gyro_is_phone(void);
 void motion_recenter(void);
 void window_controls_row(int i, const char **action, const char **key, const char **pad);
 /* gfx_gpu.c: the GPU backend's internal resolution (1-gfx_gpu_render_scale_max) and F2's own cycle */
@@ -528,13 +529,15 @@ static void page_controls(void) {
 	}
 	section_label("Motion");
 	if (ui::rows_begin("motion")) {
-		ui::row("Gyro", window_gyro_present() ? "This controller has one: it stands in for the Vita's motion sensor." : "This controller has no gyro. Tilt sections use the keys or the left stick.");
+		ui::row("Gyro", window_gyro_is_phone() ? "The phone's sensors stand in for the Vita's motion sensor. A controller with motion sensors takes priority." : window_gyro_present() ? "This controller has one: it stands in for the Vita's motion sensor." : "No motion sensor is available. Tilt sections use the keys or the left stick.");
 		{ bool on = P.gyro != 0; if (ui::toggle("gy", &on)) set_gyro(on); }
 		ui::row("A level controller is a Vita held", "Upright, as in your hands, or flat on a table.");
+		ImGui::BeginDisabled(window_gyro_is_phone());
 		{ static const char *const names[2] = {"Upright##gp", "Flat##gp"}; int v = P.gyro_flat ? 1 : 0; if (ui::segmented(names, 2, &v)) set_gyro_pose(v); }
+		ImGui::EndDisabled();
 		ui::row("Gyro sensitivity");
 		ImGui::SetNextItemWidth(-FLT_MIN); if (ImGui::SliderFloat("##gs", &P.gyro_sens, 0.25f, 3.0f, "%.2f×")) set_gyro_sens(P.gyro_sens);
-		ui::row("Recentre", "Makes the way the controller points now the centre. R3 does the same.");
+		ui::row("Recentre", "Makes the current pointing direction the centre. R3 does the same on a controller.");
 		if (ImGui::Button("Recentre the gyro")) motion_recenter();
 		ui::row("Rear camera", "What the Vita's camera sees -- Uncharted's parchment puzzles want a light. F7 switches the lamp.");
 		{	static const char *const ids[3] = {"light", "webcam", "dark"}, *const names[3] = {"A lamp##cam", "This computer's camera##cam", "Darkness##cam"};
@@ -776,7 +779,7 @@ static void menu_controls(void) {
 	ImGui::Separator();
 	bool gy = P.gyro != 0;
 	if (ImGui::MenuItem("Gyro as the Vita's motion sensor", nullptr, &gy)) set_gyro(gy);
-	if (ImGui::BeginMenu("A level pad is a Vita held")) {
+	if (ImGui::BeginMenu("A level pad is a Vita held", !window_gyro_is_phone())) {
 		if (ImGui::MenuItem("upright", nullptr, !P.gyro_flat)) set_gyro_pose(0);
 		if (ImGui::MenuItem("flat", nullptr, P.gyro_flat != 0)) set_gyro_pose(1);
 		ImGui::EndMenu();

@@ -60,7 +60,10 @@ iOS starts an app with no arguments and no environment, and its bundle is read-o
 back at the bundle's copy, and appends the session's output to `Documents/session.log`. Without a paired controller,
 on-screen sticks, a D-pad, shoulder buttons and face buttons provide gamepad input. Front-screen touches also reach
 the game. The MENU button opens the paused settings overlay; touch scrolling supports momentum and distinguishes
-vertical swipes from taps and horizontal slider edits. Motion uses SDL's device sensors when available.
+vertical swipes from taps and horizontal slider edits. The phone's gyroscope and accelerometer provide Vita
+motion input in either landscape orientation. A controller with both sensors takes priority. Controls > Motion
+provides the gyro switch, sensitivity and recentring; the controller pose setting does not affect phone sensors.
+Phone sensors stop while the app is in the background, the menu is open or gyro input is disabled.
 
 The `.ipa` is signed ad hoc, with `com.apple.developer.kernel.increased-memory-limit` asked for: a Vita's memory is over
 an iPhone's usual limit, and whether the sideloader keeps that entitlement decides whether a heavy game runs or is killed.

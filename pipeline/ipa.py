@@ -81,6 +81,7 @@ def main(argv):
         # Opt into native screen geometry. Without a launch screen iOS runs this as a legacy
         # 480x320 app, with system chrome outside the SDL view that fullscreen cannot hide.
         "UILaunchScreen": {},
+        "NSMotionUsageDescription": "Use this device's motion sensors for Vita tilt and gyro controls.",
         "UISupportedInterfaceOrientations": ["UIInterfaceOrientationLandscapeLeft", "UIInterfaceOrientationLandscapeRight"],
         "UISupportedInterfaceOrientations~ipad": ["UIInterfaceOrientationLandscapeLeft", "UIInterfaceOrientationLandscapeRight"],
         "CADisableMinimumFrameDurationOnPhone": True,   # a ProMotion display's 120 Hz, as a Mac's

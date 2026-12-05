@@ -43,8 +43,8 @@ static int pose_flat(void) { char b[16]; return !strcmp(settings_str("gyro_pose"
 /* SDL gamepad axes -> Vita device axes, per the pose (see the header) */
 static int virt;           /* the current samples are the virtual pad's (motion_feed_virtual): always the upright pose */
 void motion_pause(void);
-static void to_vita(const float s[3], float v[3]) {
-	if (!virt && pose_flat()) { v[0] = s[0]; v[1] = -s[2]; v[2] = s[1]; }
+static void to_vita(const float s[3], float v[3], int native) {
+	if (!native && !virt && pose_flat()) { v[0] = s[0]; v[1] = -s[2]; v[2] = s[1]; }
 	else { v[0] = s[0]; v[1] = s[1]; v[2] = s[2]; }
 }
 static float clampf(float v, float lim) { return v < -lim ? -lim : v > lim ? lim : v; }
@@ -93,8 +93,8 @@ static void make_recenter(void) {
 static uint64_t acc_t_ns;
 static int use_virt = -1;  /* the source window.c chose (motion_use_virtual): 1 the virtual pad, 0 a real pad's sensors, -1 not yet */
 static float xf_acc[3], xf_q[4]; static uint64_t xf_ns;   /* a source change's cross-fade: what the game read at it (w, x, y, z), and when */
-static void feed_accel(const float s[3], uint64_t t_ns) {
-	float v[3]; to_vita(s, v);
+static void feed_accel(const float s[3], uint64_t t_ns, int native) {
+	float v[3]; to_vita(s, v, native);
 	pthread_mutex_lock(&mx);
 	double dt = acc_t_ns && t_ns > acc_t_ns ? (t_ns - acc_t_ns) / 1e9 : 0;
 	float k = !have_acc || !acc_t_ns || dt > 0.25 ? 1.0f : (float)(1.0 - exp(-dt / ACC_TAU));   /* (the first sample, or after a gap: as it is) */
@@ -102,8 +102,8 @@ static void feed_accel(const float s[3], uint64_t t_ns) {
 	acc_t_ns = t_ns; have_acc = 1; last_any_ns = mono_ns();
 	pthread_mutex_unlock(&mx);
 }
-static void feed_gyro(const float s[3], uint64_t t_ns, double sens) {
-	float v[3]; to_vita(s, v);
+static void feed_gyro(const float s[3], uint64_t t_ns, double sens, int native) {
+	float v[3]; to_vita(s, v, native);
 	pthread_mutex_lock(&mx);
 	for (int i = 0; i < 3; i++) gyr_v[i] = clampf((float)(v[i] * sens), 31.4159f);
 	last_any_ns = mono_ns();
@@ -133,8 +133,12 @@ static void feed_gyro(const float s[3], uint64_t t_ns, double sens) {
 	if (want_recenter) { make_recenter(); want_recenter = 0; }
 	pthread_mutex_unlock(&mx);
 }
-void motion_feed_accel(const float s[3], uint64_t t_ns) { if (use_virt != 1) feed_accel(s, t_ns); }   /* SDL accel, m/s^2; the sample's own timestamp (dropped while the virtual pad drives) */
-void motion_feed_gyro(const float s[3], uint64_t t_ns) { if (use_virt != 1) feed_gyro(s, t_ns, settings_float("gyro_sens", 1.0)); }   /* SDL gyro, rad/s */
+void motion_feed_accel(const float s[3], uint64_t t_ns) { if (use_virt != 1) feed_accel(s, t_ns, 0); }   /* SDL accel, m/s^2 */
+void motion_feed_gyro(const float s[3], uint64_t t_ns) { if (use_virt != 1) feed_gyro(s, t_ns, settings_float("gyro_sens", 1.0), 0); }
+/* A phone already has screen-relative Vita axes; a saved controller pose must not rotate them again.
+ * These entry points, like SDL gamepad events, are called only by the window thread. */
+void motion_feed_phone_accel(const float s[3], uint64_t t_ns) { if (use_virt != 1) feed_accel(s, t_ns, 1); }
+void motion_feed_phone_gyro(const float s[3], uint64_t t_ns) { if (use_virt != 1) feed_gyro(s, t_ns, settings_float("gyro_sens", 1.0), 1); }
 /* Which source drives the sensor -- window.c's choice every frame, from the input scheme in use: the virtual pad
  * (keyboard + mouse, or a pad without a gyro) or a real pad's gyro; the other's samples are dropped. (By whichever
  * was sending, a DualSense lying on the desk would hold the mouse's tilt off.) A change starts the new source's
@@ -164,7 +168,7 @@ void motion_feed_virtual(float angle, uint64_t t_ns) {
 	float rate = prev_ns && t_ns > prev_ns ? (angle - prev) / (float)((t_ns - prev_ns) / 1e9) : 0;
 	prev = angle; prev_ns = t_ns;
 	float acc[3] = { -9.80665f * sinf(angle), 9.80665f * cosf(angle), 0 }, gyr[3] = { 0, 0, -rate };   /* (pad axes: +y up, +z toward the player; the right side down is a clockwise roll as you see it, negative about +z) */
-	feed_accel(acc, t_ns); feed_gyro(gyr, t_ns, 1.0);
+	feed_accel(acc, t_ns, 0); feed_gyro(gyr, t_ns, 1.0, 0);
 }
 void motion_recenter(void) { pthread_mutex_lock(&mx); if (started) make_recenter(); else want_recenter = 1; pthread_mutex_unlock(&mx); }
 /* the menu opened or the pad went away: the next sample starts a fresh interval */

@@ -132,7 +132,15 @@ static int shoulders_swapped;
 static volatile int pad_gyro;               /* the pad has a gyroscope and accelerometer streaming (motion.c) */
 void motion_feed_accel(const float s[3], uint64_t t_ns); void motion_feed_gyro(const float s[3], uint64_t t_ns);
 void motion_recenter(void); void motion_pause(void); void motion_lost(void); void motion_feed_virtual(float angle, uint64_t t_ns); int motion_use_virtual(int on, float *roll);
-int window_gyro_present(void) { return pad_gyro; }
+#if TARGET_OS_IPHONE
+void ios_motion_init(void); int ios_motion_available(void);
+void ios_motion_poll(SDL_Window *window, int enabled);
+static int phone_focused = 1;
+int window_gyro_is_phone(void) { return !pad_gyro && ios_motion_available(); }
+#else
+int window_gyro_is_phone(void) { return 0; }
+#endif
+int window_gyro_present(void) { return pad_gyro || window_gyro_is_phone(); }
 static SDL_Window *win;
 
 /* ---- keyboard + mouse (settings "input_mode": auto | pad | kbm, default auto; "mouse_look" 1, "mouse_sens"
@@ -187,8 +195,8 @@ static void tilt_section_update(void) {
 		const char *title = tilt_kind == 2 ? "Slide" : "Balance", *verb = tilt_kind == 2 ? "steer" : "tilt";
 		char msg[160];
 		if (kbm_on) snprintf(msg, sizeof msg, "[%s] [%s] %s left / right", SDL_GetKeyName(kb_binds[KB_MOVE_LEFT].kc), SDL_GetKeyName(kb_binds[KB_MOVE_RIGHT].kc), verb);
-		else if (!pad_gyro) snprintf(msg, sizeof msg, "Left stick: %s left / right", verb);
-		else snprintf(msg, sizeof msg, "Tilt the controller to %s", verb);
+		else if (!window_gyro_present()) snprintf(msg, sizeof msg, "Left stick: %s left / right", verb);
+		else snprintf(msg, sizeof msg, "Tilt the %s to %s", window_gyro_is_phone() ? "phone" : "controller", verb);
 		overlay_toast_titled(title, msg, 5.0);
 	}
 	tilt_section = on;
@@ -1116,7 +1124,7 @@ void window_input(uint32_t *b, uint8_t s[4]) {
 	if (cur_mode && !touchpad_active()) s[0] = s[1] = s[2] = s[3] = 128;
 	if (gesture_wanted()) s[2] = s[3] = 128;   /* a gesture window: the right stick flicks a swipe (window_touch_gesture_hint) */
 	if (twist_wanted() && !kbm_on) s[0] = s[1] = s[2] = s[3] = 128;   /* a twist: the sticks are its fingers (window_touch_twist_hint) */
-	if (tilt_section && (kbm_on || !pad_gyro)) s[0] = 128;   /* a tilt section: left/right is the tilt (A / D, a gyro-less pad's stick), not a step or a steer */
+	if (tilt_section && (kbm_on || !window_gyro_present())) s[0] = 128;   /* a tilt section: left/right is the tilt (A / D, a gyro-less pad's stick), not a step or a steer */
 }
 /* a PS TV's pad (display.c: the "2" reads of port 1): the handheld's L and R are its L1 and R1, as a PS TV gives them to a
  * game that never asks; the other shoulder pair is its L2 and R2, and the stick clicks are there */
@@ -1291,6 +1299,9 @@ void window_run(void *(*fn)(void *), void *arg) {
 	SDL_SetWindowBordered(win, false);   /* actually triggers UIKit_UpdateWindowBorder -> setNeedsStatusBarAppearanceUpdate */
 #endif
 	if (gpu) overlay_init(gpu, win, SDL_GetGPUSwapchainTextureFormat(gpu, win));
+#if TARGET_OS_IPHONE
+	ios_motion_init();
+#endif
 	SDL_Gamepad *pad = 0;
 	int pad_back = 0, pad_start = 0, pad_combo_latch = 0;
 	uint64_t last_overlay_t = 0;
@@ -1303,6 +1314,14 @@ void window_run(void *(*fn)(void *), void *arg) {
 		SDL_Event e;
 		finger_script();
 		while (SDL_PollEvent(&e)) {
+#if TARGET_OS_IPHONE
+			if (e.type == SDL_EVENT_WINDOW_FOCUS_LOST || e.type == SDL_EVENT_WILL_ENTER_BACKGROUND) {
+				phone_focused = 0;
+				ios_motion_poll(win, 0);
+				vpad_clear();
+			}
+			if (e.type == SDL_EVENT_WINDOW_FOCUS_GAINED || e.type == SDL_EVENT_DID_ENTER_FOREGROUND) phone_focused = 1;
+#endif
 			/* _exit, not SDL_Quit()+exit(): the game thread is still running and may be mid-call
 			 * into SDL (audio_output, window_present) or guest code; tearing down SDL subsystems
 			 * out from under it raced into a SIGSEGV at a null host function pointer. The OS
@@ -1536,11 +1555,15 @@ void window_run(void *(*fn)(void *), void *arg) {
 				/* keyboard + mouse, or a pad without a gyro: the virtual pad; a pad with one in hand: its gyro. A change
 				 * mid-section glides (motion.c) and the virtual tilt carries on from the angle the game was reading. */
 				float roll;
-				if (motion_use_virtual(on || !pad_gyro, &roll)) tilt = roll > TILT_MAX ? TILT_MAX : roll < -TILT_MAX ? -TILT_MAX : roll;
+				if (motion_use_virtual(on || !window_gyro_present(), &roll)) tilt = roll > TILT_MAX ? TILT_MAX : roll < -TILT_MAX ? -TILT_MAX : roll;
+#if TARGET_OS_IPHONE
+				ios_motion_poll(win, window_gyro_is_phone() && !on && phone_focused &&
+				    !overlay_is_open() && !overlay_dialog_active() && settings_int("gyro", 1));
+#endif
 				float want = 0;
 				if (tilt_section && !overlay_is_open()) {
 					if (on) want = (float)(kb_binds[KB_MOVE_RIGHT].held - kb_binds[KB_MOVE_LEFT].held) * TILT_MAX;   /* A / D: eased toward a full tilt while held */
-					else if (!pad_gyro) { float sx = (sticks[0] - 127.5f) / 127.5f; if (fabsf(sx) < 0.12f) sx = 0; want = sx * TILT_MAX; }   /* the left stick, analog */
+					else if (!window_gyro_present()) { float sx = (sticks[0] - 127.5f) / 127.5f; if (fabsf(sx) < 0.12f) sx = 0; want = sx * TILT_MAX; }   /* the left stick, analog */
 				}
 				tilt += (want - tilt) * (float)(1.0 - exp(-dt / (on ? 0.12 : 0.06)));   /* (out of a section: back to level) */
 				motion_feed_virtual(tilt, SDL_GetTicksNS());   /* (dropped unless the virtual pad is the source) */
