@@ -80,8 +80,8 @@ jobs:
           data['CFBundleShortVersionString'] = data['CFBundleVersion'] = tag.removeprefix('ios-v')
           plist.write_bytes(plistlib.dumps(data))
           PY
-          lipo -verify_arch arm64 "$APP/Contents/MacOS/Project Nativ"
-          lipo -verify_arch arm64 "$APP/Contents/MacOS/libSDL3.0.dylib"
+          lipo "$APP/Contents/MacOS/Project Nativ" -verify_arch arm64
+          lipo "$APP/Contents/MacOS/libSDL3.0.dylib" -verify_arch arm64
           codesign --force --deep --sign - "$APP"
           codesign --verify --deep --strict "$APP"
           mkdir -p "$RUNNER_TEMP/nativ-dmg" "$RUNNER_TEMP/release-assets"
