@@ -148,8 +148,8 @@ def main(argv):
     if len(argv) < 2: sys.stdout.write(__doc__); return 1
     BASE = os.path.abspath(argv[0]); OUT = os.path.abspath(argv[1])
     mods = argv[2:] or (ENV.get("RECOMP_MODULE_BASES") or "").split()
-    WIN = HOSTED_WINDOWS or ENV.get("TARGET") == "windows"
     IOS = ENV.get("TARGET") == "ios"
+    WIN = (HOSTED_WINDOWS and not IOS) or ENV.get("TARGET") == "windows"
     IOS_TAG = ""   # (the iOS branch sets it: the object folder's suffix for a build that isn't the device's own)
     PROFILE, VERIFY = ENV.get("PROFILE"), ENV.get("VERIFY")
     # RECOMP_CPU: the processor the code is compiled for. native (the default when a machine builds for itself): its own,
@@ -189,26 +189,40 @@ def main(argv):
     elif IOS:
         # (an install's own, beside the tools -- <root>/toolchain -- else the developer's)
         IT = ENV.get("ATIV_IOS_TOOLCHAIN") or next((d for d in (os.path.join(ROOT, "toolchain"),) if os.path.isfile(os.path.join(d, "SDL3", "lib", "libSDL3.a"))), os.path.join(os.path.expanduser("~"), "toolchains", "ativ-ios"))
+        if HOSTED_WINDOWS:
+            from ios_tools import toolchain_dir
+            IT = toolchain_dir()
         if not os.path.isfile(os.path.join(IT, "SDL3", "lib", "libSDL3.a")): die(f"no iOS toolchain at {IT}: run runtime/platform/ios/setup-toolchain.sh")
         if VERIFY or PROFILE: die("VERIFY/PROFILE builds: macOS and Linux only")
-        if not DARWIN: die("TARGET=ios builds on a Mac: Apple's clang and Xcode's iOS SDK")
+        if not DARWIN and not HOSTED_WINDOWS: die("TARGET=ios requires macOS or Windows")
         # the toolchain's stamp (its min file): the minimum iOS, the processor and the SDK it was built for -- on every
         # compile and link line (the Simulator's is built for x86_64 and iphonesimulator)
         try: MIN, ARCH, SDKNAME = (open(os.path.join(IT, "min")).read().split() + ["arm64", "iphoneos"])[:3]
         except (OSError, ValueError): MIN = ""
         if not MIN: die(f"no stamp in {IT}/min: the toolchain was not built by setup-toolchain.sh")
-        sdk = out_of(["xcrun", "--sdk", SDKNAME, "--show-sdk-path"])
+        if HOSTED_WINDOWS:
+            from ios_tools import windows_tools
+            CC, CXX, ios_linker, windows_sdk = windows_tools()
+            sdk = [windows_sdk]
+            if SDKNAME != "iphoneos": die("Windows IPA export targets physical devices only")
+        else:
+            sdk = out_of(["xcrun", "--sdk", SDKNAME, "--show-sdk-path"])
         if not sdk or not os.path.isdir(sdk[0]): die(f"no {SDKNAME} SDK: Xcode with its iOS platform is needed")
         TARGET = ["-target", f"{ARCH}-apple-ios{MIN}" + ("-simulator" if SDKNAME == "iphonesimulator" else ""), "-isysroot", sdk[0]]
         # objects of their own for a build that isn't the device's: a Simulator build's must not be linked into a device's
         IOS_TAG = "" if (ARCH, SDKNAME) == ("arm64", "iphoneos") else "_" + ARCH + ("_sim" if SDKNAME == "iphonesimulator" else "_" + SDKNAME)
+        if HOSTED_WINDOWS: IOS_TAG += "_winhost"
         CC = CC or "clang"; CXX = CXX or "clang++"   # (Apple's: the SDK's and this target's)
         sdl_cflags = ["-I" + os.path.join(IT, "SDL3", "include")]
         # SDL as the toolchain built it, static, with the system frameworks it needs: its own pkg-config file says them
         # (Libs.private: read with --static; the .pc in the toolchain, not whatever the machine has installed)
         pc = dict(ENV, PKG_CONFIG_PATH=os.path.join(IT, "SDL3", "lib", "pkgconfig"))
-        try: sdl_libs = subprocess.run(["pkg-config", "--static", "--libs", "sdl3"], capture_output=True, text=True, env=pc).stdout.split()
-        except OSError: sdl_libs = []
+        if HOSTED_WINDOWS:
+            from ios_tools import static_sdl_flags
+            sdl_libs = static_sdl_flags(IT)
+        else:
+            try: sdl_libs = subprocess.run(["pkg-config", "--static", "--libs", "sdl3"], capture_output=True, text=True, env=pc).stdout.split()
+            except OSError: sdl_libs = []
         if not sdl_libs: die(f"no SDL3 in {IT}: its pkg-config file is missing")
     elif LT:
         if not os.path.isfile(os.path.join(LT, "bin", "cc")): die(f"no Linux toolchain at {LT}: run runtime/platform/linux/setup-toolchain.sh")
@@ -278,7 +292,7 @@ def main(argv):
     IMGUI = os.path.join(ROOT, "third_party", "imgui"); IMGUIOBJ = os.path.join(OBJ, "imgui"); os.makedirs(IMGUIOBJ, exist_ok=True)
     CXXFLAGS = ["-O2", "-std=c++17", "-w", "-I", IMGUI, "-I", os.path.join(IMGUI, "backends")] + INCLUDES + sdl_cflags
     if WIN: CXXFLAGS += ["-D_FILE_OFFSET_BITS=64", "-include", os.path.join(RT, "platform", "win32_compat.h")]
-    if IOS: CXXFLAGS += TARGET
+    if IOS: CXXFLAGS += TARGET + ["-stdlib=libc++"]
     imgui_srcs = [os.path.join(IMGUI, f) for f in ("imgui.cpp", "imgui_draw.cpp", "imgui_tables.cpp", "imgui_widgets.cpp", os.path.join("backends", "imgui_impl_sdl3.cpp"), os.path.join("backends", "imgui_impl_sdlgpu3.cpp"))] + [os.path.join(RT, "ui", "overlay.cpp")]
     # the touch card's input icons (third_party/kenney-prompts/prompts.png) as bytes overlay.cpp includes: a game's binary
     # carries them, wherever it runs from
@@ -346,7 +360,7 @@ def main(argv):
         FLAGS.append("-DRECOMP_MTL_ARCHIVE")
     # overlay.cpp + Dear ImGui are C++: cc (clang) won't pull its runtime in for object files alone, the
     # same reasoning as the spirv-cross block's own comment above
-    CXXLIB = ["-lc++"] if DARWIN or WIN or LT else ["-lstdc++"]   # (zig's libc++ for the install's toolchain)
+    CXXLIB = ["-lc++"] if DARWIN or WIN or LT or IOS else ["-lstdc++"]   # (zig's libc++ for the install's toolchain)
     # libavcodec (FFmpeg): the H.264 decoder behind sceAvcdec* (video.c) and the AAC and MP3 ones behind sceAudiodec* (audiodec.c) -- linked where pkg-config finds it
     # (Homebrew's ffmpeg, a Linux distribution's libavcodec-dev); without it movies fail to start, as before
     AVCODEC = []
@@ -391,6 +405,8 @@ def main(argv):
     extras = SPIRV_CROSS + AVCODEC + CURL + EXTRA
     if IOS:
         extras += [os.path.join(RT, "platform", "ios_motion.m"), "-framework", "CoreMotion", "-framework", "UIKit", "-framework", "Foundation"]
+    if IOS and HOSTED_WINDOWS:
+        extras += [os.path.join(RT, "platform", "ios_availability.m")]
     srcs_h, cflags_x, link_x, i = [], [], [], 0
     while i < len(extras):
         a = extras[i]
@@ -421,6 +437,10 @@ def main(argv):
     if failed: die("build: " + ", ".join(os.path.basename(f) for f in failed) + " did not compile")
     if hwork: say(f"  {len(hwork)} of the runtime's {len(hobjs)} files compiled")
     link = [CC] + FLAGS + hobjs + objs + sdl_libs + link_x + CXXLIB + LIBS + ["-o", OUT]
+    if IOS and HOSTED_WINDOWS:
+        from ios_tools import response_args
+        link += ["-fuse-ld=" + ios_linker, "-Wl,-adhoc_codesign", "-lobjc", "-lSystem"]
+        link = response_args(link, os.path.join(OBJ, "ios-link.rsp"))
     sys.stdout.flush()
     r = subprocess.run(link)
     if r.returncode: return r.returncode

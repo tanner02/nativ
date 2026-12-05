@@ -1,0 +1,115 @@
+name: Windows IPA export test build
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Source commit to test (no release is published)
+        required: true
+        default: codex/windows-ipa
+permissions:
+  contents: read
+jobs:
+  ios-libraries:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    env:
+      ATIV_IOS_TOOLCHAIN: ${{ runner.temp }}/ios-libraries
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - run: brew install cmake ninja coreutils
+      - run: echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
+      - uses: actions/cache@v4
+        with:
+          path: ${{ env.ATIV_IOS_TOOLCHAIN }}
+          key: ios-export-libraries-${{ hashFiles('runtime/platform/ios/setup-toolchain.sh') }}
+      - run: bash runtime/platform/ios/setup-toolchain.sh
+      - name: Stage libraries without SDK or build trees
+        run: |
+          mkdir -p bundle
+          cp "$ATIV_IOS_TOOLCHAIN/min" bundle/
+          for name in SDL3 spirv-cross ffmpeg; do cp -R "$ATIV_IOS_TOOLCHAIN/$name" bundle/; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-libraries
+          path: bundle
+          retention-days: 7
+  windows-desktop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      ATIV_WIN_TOOLCHAIN: ${{ runner.temp }}/windows-toolchain
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: sudo apt-get update && sudo apt-get install -y zsh cmake ninja-build nasm rsync pkg-config
+      - uses: actions/cache@v4
+        with:
+          path: ${{ env.ATIV_WIN_TOOLCHAIN }}
+          key: windows-export-tools-${{ hashFiles('runtime/platform/win/setup-toolchain.sh', 'dev/windows-install.sh') }}
+      - run: python -m pip install -r requirements.txt
+      - run: bash runtime/platform/win/setup-toolchain.sh
+      - run: bash dev/windows-install.sh "$RUNNER_TEMP/ProjectNativ"
+      - run: tar -czf desktop.tar.gz -C "$RUNNER_TEMP" ProjectNativ
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-desktop-base
+          path: desktop.tar.gz
+          retention-days: 7
+  validate-windows:
+    needs: [ios-libraries, windows-desktop]
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-desktop-base
+      - run: tar -xzf desktop.tar.gz
+      - uses: actions/download-artifact@v4
+        with:
+          name: ios-libraries
+          path: ProjectNativ/ios-toolchain
+      - name: Fetch SDK for CI only (never included in downloads)
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP sdk.zip
+          Invoke-WebRequest 'https://github.com/xybp888/iOS-SDKs/releases/download/iOS26.2-SDKs/iPhoneOS26.2.sdk.zip' -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne '581b16f4f8902355364bd20f84cd46eb055b131c9b8cc2c7d6d229e36fd5067f') { throw 'SDK checksum mismatch' }
+          Expand-Archive $archive (Join-Path $env:RUNNER_TEMP ios-sdk)
+          $sdk = Get-ChildItem (Join-Path $env:RUNNER_TEMP ios-sdk) -Directory -Recurse -Filter iPhoneOS26.2.sdk | Select-Object -First 1
+          if (!$sdk) { throw 'SDK missing' }
+          "ATIV_IOS_SDK=$($sdk.FullName)" >> $env:GITHUB_ENV
+          "ATIV_IOS_TOOLCHAIN=$env:GITHUB_WORKSPACE\ProjectNativ\ios-toolchain" >> $env:GITHUB_ENV
+          "ATIV_IOS_LLVM=$env:GITHUB_WORKSPACE\ProjectNativ\toolchain\llvm-mingw\bin" >> $env:GITHUB_ENV
+      - name: Test full Windows-to-iOS compile and export
+        shell: pwsh
+        run: |
+          & '.\ProjectNativ\python\python.exe' -m pip install -r requirements.txt
+          & '.\ProjectNativ\python\python.exe' dev/tests/windows_ipa_smoke.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Create test download (publication waits for phone confirmation)
+        shell: pwsh
+        run: |
+          python -c "import pathlib; p=pathlib.Path('ProjectNativ'); assert not list(p.rglob('*.sdk')); assert not list(p.rglob('*.ipa')); assert not (p/'dump').exists()"
+          Compress-Archive ProjectNativ ProjectNativ-windows-ipa-test.zip
+          Get-FileHash ProjectNativ-windows-ipa-test.zip -Algorithm SHA256 | Format-List | Out-File SHA256-windows-test.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-ipa-export-test
+          path: |
+            ProjectNativ-windows-ipa-test.zip
+            SHA256-windows-test.txt
+            build/windows ipa smoke/build-manifest.json
+          retention-days: 7

@@ -17,6 +17,8 @@ import re
 import shutil
 import subprocess
 import sys
+import stat
+import zipfile
 
 
 def run(argv):
@@ -27,9 +29,26 @@ def run(argv):
 def copy_tree(src, dst):
     """a folder copied whole, its links followed (an app's bundle holds no links): an APFS clone where the two are on one
     volume (no second copy of a game's gigabytes, a moment), else a copy"""
-    if subprocess.run(["cp", "-cRL", src, dst], capture_output=True).returncode == 0: return
+    if sys.platform == "darwin" and subprocess.run(["cp", "-cRL", src, dst], capture_output=True).returncode == 0: return
     shutil.rmtree(dst, ignore_errors=True)
     shutil.copytree(src, dst, symlinks=False)
+
+
+def archive_app(app, output, executable):
+    """An IPA with Unix permissions even when the host filesystem is Windows."""
+    with zipfile.ZipFile(output, 'w', zipfile.ZIP_DEFLATED, compresslevel=6, allowZip64=True) as archive:
+        for folder, dirs, files in os.walk(app):
+            dirs.sort()
+            for name in sorted(files):
+                path = os.path.join(folder, name)
+                relative = os.path.relpath(path, app).replace(os.sep, '/')
+                mode = 0o755 if relative == executable else 0o644
+                info = zipfile.ZipInfo('Payload/' + os.path.basename(app) + '/' + relative)
+                info.create_system = 3
+                info.external_attr = (stat.S_IFREG | mode) << 16
+                info.compress_type = zipfile.ZIP_DEFLATED
+                with open(path, 'rb') as src, archive.open(info, 'w', force_zip64=True) as dst:
+                    shutil.copyfileobj(src, dst, length=1024 * 1024)
 
 
 def main(argv):
@@ -41,17 +60,19 @@ def main(argv):
     ap.add_argument("--team", help="an Apple developer team's ID: signed by Xcode for it instead of ad hoc, as a developer's own build (Xcode signed into the team)")
     ap.add_argument("--device", help="with --team: installed on that device after (its name or identifier, as `xcrun devicectl list devices` shows)")
     a = ap.parse_args(argv)
-    if sys.platform != "darwin": sys.exit("ipa.py: on a Mac (codesign, ditto)")
+    if sys.platform not in ("darwin", "win32"): sys.exit("ipa.py: requires macOS or Windows")
+    if sys.platform != "darwin" and (a.team or a.device or a.simulator):
+        sys.exit("Windows exports an IPA for sideloading; Xcode signing/install and Simulator builds require macOS")
     name = a.name or a.title
     # the executable's own name: ASCII letters, digits, dashes (a bundle's file names are safe ones)
     exe = re.sub(r"[^A-Za-z0-9-]+", "-", name).strip("-")[:60] or "Game"
     stage = os.path.join(a.out, ".ipa" + str(os.getpid()))
     shutil.rmtree(stage, ignore_errors=True)
     app = os.path.join(stage, "Payload", exe + ".app"); os.makedirs(app)
-    run(["cp", os.path.join(a.folder, a.exe), os.path.join(app, exe)])
+    shutil.copyfile(os.path.join(a.folder, a.exe), os.path.join(app, exe))
     for f in [a.base + ".img"] + [m + ".img" for m in a.mods]:
-        run(["cp", os.path.join(a.folder, f), os.path.join(app, f)])
-    if a.recipes: run(["cp", a.recipes, os.path.join(app, "shaders.txt")])
+        shutil.copyfile(os.path.join(a.folder, f), os.path.join(app, f))
+    if a.recipes: shutil.copyfile(a.recipes, os.path.join(app, "shaders.txt"))
     # bundle any precompiled MSL shaders from the Mac build's shader_cache so the iPhone skips GXP->SPIR-V->MSL on first launch
     sc_src = os.path.join(a.folder, "shader_cache")
     if os.path.isdir(sc_src):
@@ -69,7 +90,13 @@ def main(argv):
         for iname, px in (("AppIcon29x29@2x", 58), ("AppIcon29x29@3x", 87), ("AppIcon40x40@2x", 80), ("AppIcon40x40@3x", 120), ("AppIcon60x60@2x", 120), ("AppIcon60x60@3x", 180),
                           ("AppIcon76x76~ipad", 76), ("AppIcon76x76@2x~ipad", 152), ("AppIcon83.5x83.5@2x~ipad", 167)):
             out = os.path.join(app, iname + ".png")
-            if subprocess.run(["sips", "-z", str(px), str(px), icon0, "--out", out], capture_output=True).returncode == 0: icons.append(iname)
+            if sys.platform == "darwin":
+                if subprocess.run(["sips", "-z", str(px), str(px), icon0, "--out", out], capture_output=True).returncode == 0: icons.append(iname)
+            else:
+                from PIL import Image
+                with Image.open(icon0) as image:
+                    image.convert('RGBA').resize((px, px), Image.Resampling.LANCZOS).save(out)
+                icons.append(iname)
     bundle_id = "org.projectnativ." + a.title.lower()
     info = {
         "CFBundleIdentifier": bundle_id, "CFBundleExecutable": exe, "CFBundleName": name,
@@ -105,16 +132,23 @@ def main(argv):
     with open(ent, "wb") as f: plistlib.dump({} if a.simulator else {"com.apple.developer.kernel.increased-memory-limit": True}, f)
     if a.team:
         signed_app = xcode_sign(stage, exe, bundle_id, a)
-    else:
+    elif sys.platform == "darwin":
         signed = subprocess.run(["codesign", "--force", "--sign", "-", "--timestamp=none", "--entitlements", ent, app], capture_output=True, text=True)
         if signed.returncode: print(f"ipa: not signed even ad hoc ({signed.stderr.strip().strip()}): the sideloader signs the bundle itself")
+        signed_app = app
+    else:
+        from macho_sign import sign
+        sign(os.path.join(app, exe), bundle_id, {"com.apple.developer.kernel.increased-memory-limit": True})
         signed_app = app
     ipa = os.path.join(a.out, exe + ".ipa")
     os.path.exists(ipa) and os.remove(ipa)
     # the archive's shape is an .ipa's: Payload/<the app> (a sideloader looks for nothing else)
-    payload = os.path.join(stage, "archive", "Payload"); os.makedirs(payload)
-    run(["cp", "-cR", signed_app, payload])
-    run(["ditto", "-c", "-k", "--keepParent", "--norsrc", os.path.join(stage, "archive", "Payload"), ipa])
+    if sys.platform == "darwin":
+        payload = os.path.join(stage, "archive", "Payload"); os.makedirs(payload)
+        run(["cp", "-cR", signed_app, payload])
+        run(["ditto", "-c", "-k", "--keepParent", "--norsrc", os.path.join(stage, "archive", "Payload"), ipa])
+    else:
+        archive_app(signed_app, ipa, exe)
     print(ipa)
     if a.device: run(["xcrun", "devicectl", "device", "install", "app", "--device", a.device, signed_app])   # (the signed bundle, before its folder goes)
     shutil.rmtree(stage)

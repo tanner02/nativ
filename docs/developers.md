@@ -46,6 +46,16 @@ you play.
 
 ### iPhone and iPad
 
+Windows IPA export is experimental. The Windows test download includes the desktop launcher, Windows LLVM,
+and the iOS dependency libraries. It does not include an iPhoneOS SDK, game data or firmware.
+Extract the download to a writable folder, run `Setup iOS export.cmd`, and provide the path to your extracted
+iPhoneOS SDK folder (the folder containing `usr/lib/libSystem.tbd`). Then import/recompile your game as usual
+and use **Build for iPhone / iPad**. Sign and install the resulting IPA with your sideloader.
+Configuration is saved in `%LOCALAPPDATA%/ProjectNativ/ios.json`; `ATIV_IOS_SDK`, `ATIV_IOS_LLVM` (LLVM's bin
+folder) and `ATIV_IOS_TOOLCHAIN` override it. Windows targets physical devices; Xcode team signing,
+direct device installation and Simulator builds remain Mac-only. No files are uploaded by export.
+Do not publish the Windows desktop download until a Windows-built game IPA has been tested on a phone.
+
 A recompiled game is native code already, so it needs no emulator and no JIT on iOS either: the same C is compiled for
 arm64 and linked with the same runtime, SDL and SDL_GPU drawing through Metal. Run
 `runtime/platform/ios/setup-toolchain.sh` once (it needs Xcode with its iOS platform and CMake), then

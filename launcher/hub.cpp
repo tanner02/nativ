@@ -2036,7 +2036,7 @@ static void game_card(const Game &g, float w, float name_h) {
 		ImGui::BeginDisabled(busy || !g.imported);
 		if (ImGui::MenuItem("Build for iPhone / iPad…")) start_ipa(g);   /* (an iOS app: the .ipa a sideloader or Xcode installs) */
 		ImGui::EndDisabled();
-		if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Makes the game an app for iPhone and iPad, native and with no emulator:\nrecomp/ios/<game>.ipa, for a sideloader (AltStore, SideStore, Sideloadly) or Xcode to sign\nand install. Needs Xcode and its iOS toolchain, made once by\nruntime/platform/ios/setup-toolchain.sh (docs/developers.md). Supports paired controllers and on-screen controls.");
+		if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Exports recomp/ios/<game>.ipa for a sideloader to sign and install.\nWindows: run Setup iOS export.cmd once with your iPhoneOS SDK.\nMac: prepare the iOS toolchain with runtime/platform/ios/setup-toolchain.sh and install Xcode.\nSupports paired controllers and on-screen controls.");
 		ImGui::BeginDisabled(!g.imported);
 		if (ImGui::MenuItem("Game settings…")) { make_dir(g_dump + "/decrypted/" + g.id + "/recomp"); g_game_settings = g.id; }
 		ImGui::EndDisabled();

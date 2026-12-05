@@ -9,6 +9,7 @@ listed under "Ported from". Each keeps its own licence, whose text travels with 
 | Software | Version | Licence | Where |
 |---|---|---|---|
 | [Dear ImGui](https://github.com/ocornut/imgui) | 1.92.9b | MIT | `third_party/imgui/` (`LICENSE.txt`) |
+| [NX2Apple](https://github.com/LNPANDY/NX2Apple) ad hoc Mach-O signer | See provenance file | MIT | `pipeline/macho_sign.py`; licence and provenance in `third_party/nx2apple/` |
 | [stb_image and stb_image_write](https://github.com/nothings/stb) | 2.28 and 1.16 | MIT or public domain, your choice | `third_party/stb/` (the licence closes each header) |
 | [LibAtrac9](https://github.com/Thealexbarney/LibAtrac9) | | MIT | `third_party/libatrac9/` (`LICENSE`) |
 | [Monocypher](https://monocypher.org) | 4.0.2 | BSD 2-clause or CC0, your choice | `third_party/monocypher/` (`LICENCE.md`) |

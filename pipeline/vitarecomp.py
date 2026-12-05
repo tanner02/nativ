@@ -739,7 +739,9 @@ def cmd_ipa(g):
     # the import budget) and the settings -- RUN_ENV's, and the ones run fixes: the modules, as the bundle holds them (RECOMP_MODULES;
     # relative to it, as the working folder is the bundle there: platform_ios.c), the title id, the shader recipes. The window's
     # name is the app's, the icon the bundle's, and no hitch log: the bundle is read-only.
-    if not sys.platform == "darwin": die("vitarecomp ipa: on a Mac (Apple's clang, Xcode's iOS SDK)")
+    if sys.platform not in ("darwin", "win32"): die("vitarecomp ipa: requires macOS or Windows")
+    if WINDOWS and any(ENV.get(k) for k in ("ATIV_IOS_TEAM", "ATIV_IOS_DEVICE", "ATIV_IOS_SIMULATOR")):
+        die("Windows exports an IPA for a sideloader; Xcode signing, direct installation and Simulator builds require macOS")
     words = g.RUN_ENV.split() + (ENV.get("BUILD_EXTRA_ENV") or "").split()
     if g.MODS: words.append("RECOMP_MODULES=" + ",".join(m + ".img" for m in g.MODS))
     words += ["RECOMP_TITLE=" + g.TITLE_ID, "RECOMP_LOG=" + (ENV.get("RECOMP_LOG") or "0")]
@@ -1040,7 +1042,7 @@ def cmd_recipes(g):
 # programs, and nothing only a developer uses (tests, dev/, docs/, servers/, the image sources, the shader sources:
 # builds read vk_shaders.h). The library is not in it (datadir.py), so a new dist written over an install replaces the
 # program and leaves the player's games, builds, saves and Python where they are.
-SHIPS = ("vitarecomp", "README.md", "LICENSE", "THIRD_PARTY.md", "requirements.txt", "launcher/", "pipeline/", "recompiler/",
+SHIPS = ("vitarecomp", "Setup iOS export.cmd", "README.md", "LICENSE", "THIRD_PARTY.md", "requirements.txt", "launcher/", "pipeline/", "recompiler/",
          "decrypt/", "runtime/", "packs/", "third_party/", "assets/brand/png/", "assets/brand/nativ.ico", "assets/brand/nativ.icns",
          "dev/framediff.py")   # (check's comparison: an install can gate itself)
 NOT_SHIPPED = ("decrypt/vitadecrypt/tests/", "runtime/tests/", "runtime/gfx/shaders/", "runtime/gfx/fsr/passes/", "runtime/gfx/fsr/build.sh", "runtime/gfx/framegen/build.sh", "runtime/gfx/framegen/common.glsl", "runtime/gfx/framegen/reduce.comp", "runtime/gfx/framegen/search.comp", "runtime/gfx/framegen/pick.comp", "runtime/gfx/framegen/warp.comp", "runtime/gfx/framegen/stat.comp", "runtime/gfx/framegen/fsearch.comp", "runtime/gfx/framegen/project.comp", "runtime/gfx/fsr/passes.py", "runtime/gfx/fsr/clears.glsl", "runtime/gfx/fsr/ffx_fsr3upscaler_callbacks_nativ.h", "runtime/debug/gfxreplay.c",
