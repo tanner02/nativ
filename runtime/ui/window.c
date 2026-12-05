@@ -29,7 +29,12 @@
  *                           one file each, f_<name>.ppm
  */
 #include <SDL3/SDL.h>
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#include <pthread/qos.h>
+#endif
 #include "gpulock.h"   /* every SDL submit/fence call below is the locked one: Homebrew SDL 3.4.16's Metal fence race, see that header */
+#include <math.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -43,6 +48,7 @@
 #include "overlay.h"
 #include "padbind.h"
 #include "framegen/framegen.h"
+#include "vpad_layout.h"
 
 enum { SELECT = 0x1, START = 0x8, UP = 0x10, RIGHT = 0x20, DOWN = 0x40, LEFT = 0x80, LTRIG = 0x100, RTRIG = 0x200,
        TRIANGLE = 0x1000, CIRCLE = 0x2000, CROSS = 0x4000, SQUARE = 0x8000,
@@ -532,12 +538,24 @@ static int nstreams;
 static volatile int sfree[8];   /* a released port's stream (audio_close), still bound to the device, for the next open */
 static float av_audio_ms[8] = {10, 10, 10, 10, 10, 10, 10, 10};   /* the A/V sync's per-port terms (av_auto_delay) */
 static int av_applied[8] = {-1, -1, -1, -1, -1, -1, -1, -1};
+/* Requested device buffer size. The backend may choose a different size, which is read
+ * after opening and used for queue headroom and the A/V latency estimate below. */
+static int audio_frames(void) {
+	static const char *v;
+	if (!v) v = getenv("RECOMP_AUDIO_FRAMES");
+	int n = v ? atoi(v) : 256;
+	return n > 0 ? n : 256;
+}
+static int adev_frames[8], adev_freq[8];
+static SDL_AudioSpec *audio_device_spec(void);
 int audio_open(uint32_t freq, uint32_t channels, uint32_t samples) {
 	(void)samples;
 	if (!active) return 0;
 	if (!SDL_WasInit(SDL_INIT_AUDIO) && !SDL_InitSubSystem(SDL_INIT_AUDIO)) return 0;
 	SDL_AudioSpec want = {SDL_AUDIO_S16, (int)channels, (int)freq};
-	/* a released port's stream first: the new port's format, nothing queued, its A/V terms started over */
+	SDL_AudioSpec *dev = audio_device_spec();   /* (iOS: the one rate every port is opened at; elsewhere none: the port's own, as before) */
+	/* a released port's stream first: the new port's format as its input, nothing queued, its A/V terms started over (the
+	 * device it's bound to stays as it was opened) */
 	for (int k = 0; k < nstreams; k++) if (sfree[k] && SDL_SetAudioStreamFormat(streams[k], &want, 0)) {
 		SDL_ClearAudioStream(streams[k]);
 		afreq[k] = freq; achan[k] = channels; av_audio_ms[k] = 10; av_applied[k] = -1;
@@ -547,12 +565,38 @@ int audio_open(uint32_t freq, uint32_t channels, uint32_t samples) {
 	if (nstreams >= 8) return 0;
 	/* the device's own buffer, in sample frames (before the first stream opens it): small, so what the
 	 * game hears as "played" is close to what the speakers play (RECOMP_AUDIO_FRAMES overrides) */
-	if (!nstreams) SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, getenv("RECOMP_AUDIO_FRAMES") ? getenv("RECOMP_AUDIO_FRAMES") : "256");
-	SDL_AudioStream *s = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &want, 0, 0);
+	if (!nstreams) { char f[16]; snprintf(f, sizeof f, "%d", audio_frames()); SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, f); }
+	/* the device opened at the one rate, the port's own as the stream's input: SDL resamples between them */
+	SDL_AudioSpec open = want; if (dev) open.freq = dev->freq;
+	SDL_AudioStream *s = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &open, 0, 0);
+	if (s && dev) SDL_SetAudioStreamFormat(s, &want, 0);
 	if (!s) return 0;
 	SDL_ResumeAudioStreamDevice(s);
 	streams[nstreams] = s; afreq[nstreams] = freq; achan[nstreams] = channels;
+	{	SDL_AudioSpec d; int frames = 0; SDL_AudioDeviceID id = SDL_GetAudioStreamDevice(s);
+		if (id && SDL_GetAudioDeviceFormat(id, &d, &frames)) {
+			adev_frames[nstreams] = frames > 0 ? frames : audio_frames();
+			adev_freq[nstreams] = d.freq;
+			if (getenv("RECOMP_AUDIO_TIME")) fprintf(stderr, "    audio: port %d opened: %d channels at %d Hz -> the device's %d channels at %d Hz, %d-sample buffers\n", nstreams, (int)channels, (int)freq, (int)d.channels, (int)d.freq, frames);
+		} else adev_frames[nstreams] = audio_frames();
+	}
 	return ++nstreams;   /* 1-based handle; 0 means "failed to open" to callers */
+}
+/* the rate a port's device is opened at (null: the port's own). iOS: the rate the device has when the first port opens,
+ * for every port after. SDL's AVFAudio backend asks the system's one audio session
+ * for each port's rate as it opens, and takes what the session then runs at: LBP Vita's music (FMOD through NGS, 48 kHz)
+ * opened first, the movie player's port re-opened at 44.1 kHz later -- and the session followed it. The music's stream
+ * still counted its buffers at 48 kHz, so it played 9% slow and ran short each buffer: "slow, stretched, choppy", while the
+ * 44.1 kHz port's sounds were whole (an iPhone, 2026-12-02). With every port asking the same rate the session never
+ * moves, and SDL's stream resamples each port's own rate to it. A desktop's device takes each port as it is (as before) */
+static SDL_AudioSpec *audio_device_spec(void) {
+#if !TARGET_OS_IPHONE
+	return 0;
+#else
+	static SDL_AudioSpec d; static int have = 0;
+	if (!have) have = SDL_GetAudioDeviceFormat(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &d, 0) ? 1 : -1;
+	return have > 0 ? &d : 0;
+#endif
 }
 /* the port was released (sceAudioOutReleasePort): what it still held is dropped, and its stream waits for the next open */
 void audio_close(int dev) {
@@ -599,6 +643,7 @@ void audio_output(int dev, const void *buf, uint32_t bytes) {
 	 * once, not a fraction of a second late */
 	if (overlay_game_paused()) {
 		SDL_ClearAudioStream(s);
+		av_applied[dev - 1] = -1; av_audio_ms[dev - 1] = 10;
 		/* and the game's audio thread waits the pause out with the rest of the game. Returned to at once, it ran its
 		 * sound system flat out for as long as the menu stayed open -- every voice and stream played on to its end
 		 * unheard (Killzone: three times real time over a session with menu visits; after them its streamed ambience
@@ -619,28 +664,44 @@ void audio_output(int dev, const void *buf, uint32_t bytes) {
 	float vol = getenv("RECOMP_VOLUME") ? (float)atof(getenv("RECOMP_VOLUME")) : (float)settings_float("volume", 1.0);
 	if (vol < 0) vol = 0; if (vol > 1) vol = 1;
 	if (vol != applied[dev - 1]) { SDL_SetAudioStreamGain(s, vol); applied[dev - 1] = vol; }
-	/* the audio delay: av_auto_delay's measured A/V sync (plus settings.ini's "audio_sync_trim_ms" fine-tune),
-	 * that much audio held in the port's queue beyond the pacing depth, so everything the game hands over
-	 * reaches the speakers that much later while the game's own timing (the buffers it has handed over)
-	 * is unchanged. The queue is topped up with silence when it holds less (the delay rose, or the port
-	 * ran dry); a lower delay drains through the pacing wait below. (A fixed delay, settings
-	 * "audio_delay_ms" / RECOMP_AUDIO_DELAY_MS, was removed 2026-10-15: the dialogue running ahead of the
-	 * lips it was set to hide was NGS reporting a stereo voice's samples at half the hardware's count --
-	 * ngs.c h_voice_state -- and a fixed number went stale with every fix.) */
-	int extra = 0;
+	/* Insert silence only when the requested A/V delay grows (including the first buffer).
+	 * A device may consume several granules between producer wakeups. Topping the queue back
+	 * up to the delay on every output replaces that consumed music with silence and slows the
+	 * producer. A short queue is an underrun, not a request for a fresh delay. */
+	int extra = 0, dev_bytes = 0, inserted = 0;
 	{	int frame = (int)achan[dev - 1] * 2, q = SDL_GetAudioStreamQueued(s);
-		static int dev_frames = -1; if (dev_frames < 0) dev_frames = getenv("RECOMP_AUDIO_FRAMES") ? atoi(getenv("RECOMP_AUDIO_FRAMES")) : 256;
+		int dev_frames = adev_frames[dev - 1] > 0 ? adev_frames[dev - 1] : audio_frames();
+		int dev_rate = adev_freq[dev - 1] > 0 ? adev_freq[dev - 1] : (int)afreq[dev - 1];
+		dev_bytes = (int)(((uint64_t)dev_frames * afreq[dev - 1] + dev_rate - 1) / dev_rate) * frame;
 		{	/* this port's own latency for the new buffer, our delay excluded (av_auto_delay) */
 			float bpms = (float)afreq[dev - 1] / 1000.0f * (float)frame, held = av_applied[dev - 1] > 0 ? (float)av_applied[dev - 1] * bpms : 0;
 			float lat = ((float)q - held) / bpms; if (lat < 0) lat = 0;
-			lat += (float)dev_frames * 1000.0f / (float)afreq[dev - 1];
+			lat += (float)dev_frames * 1000.0f / (float)dev_rate;
 			av_audio_ms[dev - 1] += (lat - av_audio_ms[dev - 1]) * 0.05f;
 		}
+		int previous = av_extra_bytes(dev - 1);
 		int dms = av_auto_delay(dev - 1);
 		extra = (int)((uint64_t)dms * afreq[dev - 1] / 1000) * frame;
-		if (extra && q < extra) { static uint8_t zero[8192]; for (int pad = (extra - q) / frame * frame; pad > 0;) { int n = pad < (int)sizeof zero ? pad : (int)sizeof zero; SDL_PutAudioStreamData(s, zero, n); pad -= n; } }
+		if (extra > previous) { static uint8_t zero[8192]; for (int pad = extra - previous; pad > 0;) { int n = pad < (int)sizeof zero ? pad : (int)sizeof zero; SDL_PutAudioStreamData(s, zero, n); inserted += n; pad -= n; } }
+	}
+	/* Per-port counters use input duration, so reopening a movie port at another rate does
+	 * not confuse the timeline. Padding and submitted PCM are separate: a quiet queue alone
+	 * cannot establish that the synth is producing one second of sound per second. */
+	static int atime = -1; if (atime < 0) atime = getenv("RECOMP_AUDIO_TIME") != 0;
+	if (atime) {
+		static uint32_t count[8]; static double pcm_ms[8], padding_ms[8];
+		int k = dev - 1; double bytes_per_ms = (double)achan[k] * 2 * afreq[k] / 1000;
+		pcm_ms[k] += bytes / bytes_per_ms; padding_ms[k] += inserted / bytes_per_ms;
+		if (++count[k] % 250 == 0) fprintf(stderr, "    audio: port %d: %d samples at %u Hz: queued %.1f ms as this %u-byte buffer arrived, %u underruns so far; host %.6f s, submitted %.1f ms PCM, inserted %.1f ms silence, %u buffers\n",
+			dev, (int)(bytes / (achan[k] * 2)), afreq[k], SDL_GetAudioStreamQueued(s) / bytes_per_ms, bytes, underruns, now_us() / 1e6, pcm_ms[k], padding_ms[k], count[k]);
 	}
 	SDL_PutAudioStreamData(s, buf, (int)bytes);
+#if TARGET_OS_IPHONE
+	/* and this thread, the port's, is audio's on iOS: the highest class, so its next buffer is not waiting behind the
+	 * game's other threads for a core (a desktop scheduler already favours a thread that sleeps and wakes on time) */
+	static __thread int qos_set;
+	if (!qos_set) qos_set = pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0) == 0;
+#endif
 	{	uint32_t ms = 0;
 		for (int i = 0; i < nstreams; i++) { int q = SDL_GetAudioStreamQueued(streams[i]); uint32_t bps = achan[i] * 2 * (afreq[i] / 1000); if (bps) ms += (uint32_t)q / bps; }
 		metrics_set_audio(ms, (uint32_t)nstreams, underruns);
@@ -649,12 +710,17 @@ void audio_output(int dev, const void *buf, uint32_t bytes) {
 	 * output is double-buffered (one pending), and a game times its cutscenes by the buffers it has
 	 * handed over. Three (until 2026-10-09) put Uncharted's dialogue port (1024-sample buffers) up to
 	 * ~85 ms behind the lips. settings "audio_buffers" 1..4 (default 1; RECOMP_AUDIO_QUEUE wins): more if
-	 * a slow machine crackles. The pacing sleep gives the guest thread's run slot up (RECOMP_SCHED). */
+	 * a slow machine crackles. The pacing sleep gives the guest thread's run slot up (RECOMP_SCHED).
+	 * The ceiling includes the A/V delay, with at least one device pull of headroom.
+	 * Device frames are converted to the input stream's rate before comparing byte counts. */
 	static int depth = -1;
 	if (depth < 0) { depth = getenv("RECOMP_AUDIO_QUEUE") ? atoi(getenv("RECOMP_AUDIO_QUEUE")) : settings_int("audio_buffers", 1); if (depth < 1) depth = 1; if (depth > 4) depth = 4; }
-	if (SDL_GetAudioStreamQueued(s) > depth * (int)bytes + extra) {
+	int hold = depth * (int)bytes;
+	if (hold < dev_bytes) hold = dev_bytes;   /* at least one device pull of headroom above the requested delay */
+	int q0 = SDL_GetAudioStreamQueued(s);
+	if (q0 > hold + extra) {
 		int b = sched_block_begin();
-		while (SDL_GetAudioStreamQueued(s) > depth * (int)bytes + extra) SDL_Delay(1);
+		while (SDL_GetAudioStreamQueued(s) > hold + extra) SDL_Delay(1);
 		if (b) sched_block_end();
 	}
 }
@@ -935,9 +1001,116 @@ void window_present(uint32_t base, uint32_t w, uint32_t h, uint32_t pitch) {
 	pthread_mutex_unlock(&lock);
 }
 
+static int pad_connected;   /* (the window loop's gamepad, for other threads) */
+#if TARGET_OS_IPHONE
+/* iOS on-screen virtual Vita controller: active automatically whenever no physical gamepad is connected,
+ * and hidden the instant a controller pairs. Fingers outside the virtual controls pass through to screen_finger. */
+enum { VPAD_NONE = 0, VPAD_LSTICK = 1, VPAD_RSTICK = 2, VPAD_BTN = 3, VPAD_MENU = 4 };
+static struct { SDL_FingerID id; int kind; uint32_t mask; } vpad_f[8];
+static uint32_t vpad_buttons;
+static float vpad_stick_xy[4];   /* lx, ly, rx, ry in -1..1 */
+static void vpad_clear(void) {
+	memset(vpad_f, 0, sizeof vpad_f);
+	vpad_buttons = 0;
+	for (int i = 0; i < 4; i++) vpad_stick_xy[i] = 0.0f;
+}
+static void vpad_recompute_buttons(void) {
+	uint32_t b = 0;
+	for (int i = 0; i < 8; i++) if (vpad_f[i].kind == VPAD_BTN) b |= vpad_f[i].mask;
+	vpad_buttons = b;
+}
+void window_vpad_state(uint32_t *btn, float xy[4]) {
+	if (btn) *btn = vpad_buttons;
+	if (xy) for (int i = 0; i < 4; i++) xy[i] = vpad_stick_xy[i];
+}
+static int vpad_finger(const SDL_Event *e) {
+	if (__atomic_load_n(&pad_connected, __ATOMIC_RELAXED) || !win) return 0;
+	int pw = 0, ph = 0; SDL_GetWindowSizeInPixels(win, &pw, &ph);
+	if (pw <= 0 || ph <= 0) return 0;
+	float x = e->tfinger.x * (float)pw, y = e->tfinger.y * (float)ph;
+	float w = (float)pw, h = (float)ph;
+	SDL_FingerID fid = e->tfinger.fingerID;
+	int slot = -1, free_slot = -1;
+	for (int i = 0; i < 8; i++) {
+		if (vpad_f[i].kind && vpad_f[i].id == fid) { slot = i; break; }
+		if (!vpad_f[i].kind && free_slot < 0) free_slot = i;
+	}
+	if (e->type == SDL_EVENT_FINGER_UP || e->type == SDL_EVENT_FINGER_CANCELED) {
+		if (slot < 0) return 0;
+		int k = vpad_f[slot].kind;
+		vpad_f[slot].kind = VPAD_NONE;
+		if (k == VPAD_LSTICK) { vpad_stick_xy[0] = 0; vpad_stick_xy[1] = 0; }
+		else if (k == VPAD_RSTICK) { vpad_stick_xy[2] = 0; vpad_stick_xy[3] = 0; }
+		else if (k == VPAD_BTN) vpad_recompute_buttons();
+		return 1;
+	}
+	if (e->type == SDL_EVENT_FINGER_MOTION) {
+		if (slot < 0) return 0;
+		if (vpad_f[slot].kind == VPAD_LSTICK || vpad_f[slot].kind == VPAD_RSTICK) {
+			int is_r = vpad_f[slot].kind == VPAD_RSTICK;
+			float cx = (is_r ? 0.72f : 0.13f) * w, cy = (is_r ? 0.78f : 0.74f) * h;
+			float rad = (is_r ? 0.085f : 0.095f) * h;
+			float dx = (x - cx) / rad, dy = (y - cy) / rad;
+			float len = sqrtf(dx * dx + dy * dy);
+			if (len > 1.0f) { dx /= len; dy /= len; }
+			vpad_stick_xy[is_r ? 2 : 0] = dx; vpad_stick_xy[is_r ? 3 : 1] = dy;
+		}
+		return 1;
+	}
+	if (e->type != SDL_EVENT_FINGER_DOWN || free_slot < 0) return 0;
+	/* Circular controls, with a wider rounded touch region for the Vita shoulders. */
+	struct { float cx, cy, r; int kind; uint32_t mask; } ctrls[] = {
+		{0.13f * w, 0.74f * h, 0.12f * h, VPAD_LSTICK, 0},
+		{0.72f * w, 0.78f * h, 0.11f * h, VPAD_RSTICK, 0},
+		{0.13f * w, 0.36f * h - 0.07f * h, 0.052f * h, VPAD_BTN, UP},
+		{0.13f * w, 0.36f * h + 0.07f * h, 0.052f * h, VPAD_BTN, DOWN},
+		{0.13f * w - 0.07f * h, 0.36f * h, 0.052f * h, VPAD_BTN, LEFT},
+		{0.13f * w + 0.07f * h, 0.36f * h, 0.052f * h, VPAD_BTN, RIGHT},
+		{0.88f * w, 0.62f * h - 0.085f * h, 0.056f * h, VPAD_BTN, TRIANGLE},
+		{0.88f * w + 0.085f * h, 0.62f * h, 0.056f * h, VPAD_BTN, CIRCLE},
+		{0.88f * w, 0.62f * h + 0.085f * h, 0.056f * h, VPAD_BTN, CROSS},
+		{0.88f * w - 0.085f * h, 0.62f * h, 0.056f * h, VPAD_BTN, SQUARE},
+		{VPAD_SHOULDER_X * w, VPAD_SHOULDER_Y * h, 0, VPAD_BTN, LTRIG},
+		{(1 - VPAD_SHOULDER_X) * w, VPAD_SHOULDER_Y * h, 0, VPAD_BTN, RTRIG},
+		{0.40f * w, 0.91f * h, 0.055f * h, VPAD_BTN, SELECT},
+		{0.50f * w, 0.91f * h, 0.055f * h, VPAD_MENU, 0},
+		{0.60f * w, 0.91f * h, 0.055f * h, VPAD_BTN, START},
+	};
+	for (size_t i = 0; i < sizeof ctrls / sizeof ctrls[0]; i++) {
+		float dx = x - ctrls[i].cx, dy = y - ctrls[i].cy;
+		int shoulder = ctrls[i].mask == LTRIG || ctrls[i].mask == RTRIG;
+		int hit = shoulder ? vpad_shoulder_contains(x, y, w, h, ctrls[i].mask == RTRIG) : dx * dx + dy * dy <= ctrls[i].r * ctrls[i].r;
+		if (hit) {
+			if (ctrls[i].kind == VPAD_MENU) { overlay_toggle(); return 1; }
+			vpad_f[free_slot].id = fid; vpad_f[free_slot].kind = ctrls[i].kind; vpad_f[free_slot].mask = ctrls[i].mask;
+			if (ctrls[i].kind == VPAD_BTN) vpad_recompute_buttons();
+			else {
+				int is_r = ctrls[i].kind == VPAD_RSTICK;
+				float rad = (is_r ? 0.085f : 0.095f) * h;
+				float sx = dx / rad, sy = dy / rad, len = sqrtf(sx * sx + sy * sy);
+				if (len > 1.0f) { sx /= len; sy /= len; }
+				vpad_stick_xy[is_r ? 2 : 0] = sx; vpad_stick_xy[is_r ? 3 : 1] = sy;
+			}
+			return 1;
+		}
+	}
+	return 0;
+}
+#endif
+
 void window_input(uint32_t *b, uint8_t s[4]) {
 	*b = buttons & ~(L3 | R3 | PAD_L2 | PAD_R2);
 	for (int i = 0; i < 4; i++) s[i] = sticks[i];
+#if TARGET_OS_IPHONE
+	if (!__atomic_load_n(&pad_connected, __ATOMIC_RELAXED)) {
+		*b |= vpad_buttons;
+		for (int i = 0; i < 4; i++) {
+			int v = 128 + (int)(vpad_stick_xy[i] * 127.0f);
+			if (v < 0) v = 0; if (v > 255) v = 255;
+			s[i] = (uint8_t)v;
+		}
+	}
+#endif
 	/* the sticks are the touch cursor while a bumper is held -- unless the touchpad is doing the touching
 	 * (RB held only to put its fingers on the rear panel: the sticks stay the game's) */
 	if (cur_mode && !touchpad_active()) s[0] = s[1] = s[2] = s[3] = 128;
@@ -993,7 +1166,6 @@ static void pad_second(SDL_Gamepad *pad, int k, int dn) {
 	cur_down = m && (cur_cross || cur_trig[0] || cur_trig[1]);
 }
 /* display.c's layout card is offered only with a controller there: SDL's own list too, before the loop has seen its event */
-static int pad_connected;   /* (the window loop's gamepad, for other threads) */
 int window_gamepad_connected(void) { return __atomic_load_n(&pad_connected, __ATOMIC_RELAXED) || (active && SDL_HasGamepad()); }
 /* keyboard or mouse tried to play the game in the PS TV layout, a controller's only: the notice why, once a run */
 static int kbm_pstv_said;
@@ -1066,7 +1238,13 @@ void window_run(void *(*fn)(void *), void *arg) {
 	}
 	int scale = getenv("RECOMP_SCALE") ? atoi(getenv("RECOMP_SCALE")) : 1;
 	if (scale < 1) scale = 1;
-	{ const char *name = getenv("RECOMP_GAME_NAME"); win = SDL_CreateWindow(name && *name ? name : "Project Nativ", 960 * scale, 544 * scale, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY); }
+	/* iOS: the window is the screen whatever is asked, and only a fullscreen one has the status bar out of the game's way (SDL
+	 * hides it for that alone) */
+	Uint32 flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
+#if TARGET_OS_IPHONE
+	flags |= SDL_WINDOW_FULLSCREEN;
+#endif
+	{ const char *name = getenv("RECOMP_GAME_NAME"); win = SDL_CreateWindow(name && *name ? name : "Project Nativ", 960 * scale, 544 * scale, flags); }
 	{	/* the app icon (assets/brand): the install's, as vitarecomp run names it (an AppImage's moves on every start), else
 		 * the one the build saw */
 		const char *ip = getenv("RECOMP_ICON");
@@ -1109,6 +1287,9 @@ void window_run(void *(*fn)(void *), void *arg) {
 	{ char b[16]; settings_str("aspect", "fit", b, sizeof b);
 	  aspect_mode = !strcmp(b, "stretch") ? ASPECT_STRETCH : !strcmp(b, "fill") ? ASPECT_FILL : ASPECT_FIT; }   /* window_set_aspect also saves: read it in directly instead, nothing changed yet */
 	if (settings_int("fullscreen", 0)) SDL_SetWindowFullscreen(win, true);
+#if TARGET_OS_IPHONE
+	SDL_SetWindowBordered(win, false);   /* actually triggers UIKit_UpdateWindowBorder -> setNeedsStatusBarAppearanceUpdate */
+#endif
 	if (gpu) overlay_init(gpu, win, SDL_GetGPUSwapchainTextureFormat(gpu, win));
 	SDL_Gamepad *pad = 0;
 	int pad_back = 0, pad_start = 0, pad_combo_latch = 0;
@@ -1147,7 +1328,9 @@ void window_run(void *(*fn)(void *), void *arg) {
 			if (pad_back && pad_start && !pad_combo_latch) { pad_combo_latch = 1; overlay_toggle(); if (overlay_is_open()) { buttons = 0; touch_down = 0; gamepad_touch_release(); } }
 			/* exclusive while open: the menu gets every key/mouse/gamepad event instead of the game
 			 * (which is paused anyway -- display.c) */
-			if (overlay_is_open()) { overlay_process_event(&e); continue; }
+			if (overlay_is_open()) {
+				overlay_process_event(&e); continue;
+			}
 			/* the save-data dialog waiting on the player (overlay_dialog_active): it has the keys and the mouse;
 			 * the game is polling the dialog, not the pad */
 			if (overlay_dialog_active()) { overlay_process_event(&e); continue; }
@@ -1165,7 +1348,12 @@ void window_run(void *(*fn)(void *), void *arg) {
 			/* a touchscreen's fingers (screen_finger). SDL also makes the first finger the mouse (which == SDL_TOUCH_MOUSEID):
 			 * that stops here, after the menu bar has seen it, so a tap never fires, looks, captures the mouse or switches
 			 * the input to keyboard + mouse */
-			if (e.type == SDL_EVENT_FINGER_DOWN || e.type == SDL_EVENT_FINGER_MOTION || e.type == SDL_EVENT_FINGER_UP || e.type == SDL_EVENT_FINGER_CANCELED) { screen_finger(&e); continue; }
+			if (e.type == SDL_EVENT_FINGER_DOWN || e.type == SDL_EVENT_FINGER_MOTION || e.type == SDL_EVENT_FINGER_UP || e.type == SDL_EVENT_FINGER_CANCELED) {
+#if TARGET_OS_IPHONE
+				if (vpad_finger(&e)) continue;
+#endif
+				screen_finger(&e); continue;
+			}
 			if ((e.type == SDL_EVENT_MOUSE_MOTION && e.motion.which == SDL_TOUCH_MOUSEID) || ((e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP) && e.button.which == SDL_TOUCH_MOUSEID)) continue;
 			if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_F12) { extern void gfxcap_request(void); gfxcap_request(); fprintf(stderr, "capture requested (F12)\n"); }
 			if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_F1) metrics_osd_cycle();
@@ -1195,6 +1383,9 @@ void window_run(void *(*fn)(void *), void *arg) {
 			}
 			if (e.type == SDL_EVENT_GAMEPAD_ADDED && !pad && (pad = SDL_OpenGamepad(e.gdevice.which)) != 0) {
 				__atomic_store_n(&pad_connected, 1, __ATOMIC_RELAXED);
+#if TARGET_OS_IPHONE
+				vpad_clear();
+#endif
 				/* a DS4/DualSense's gyroscope and accelerometer stream only once asked for (SDL's HIDAPI driver) */
 				int g = SDL_GamepadHasSensor(pad, SDL_SENSOR_GYRO) && SDL_SetGamepadSensorEnabled(pad, SDL_SENSOR_GYRO, true);
 				int a = SDL_GamepadHasSensor(pad, SDL_SENSOR_ACCEL) && SDL_SetGamepadSensorEnabled(pad, SDL_SENSOR_ACCEL, true);

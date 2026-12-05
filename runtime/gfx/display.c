@@ -461,8 +461,8 @@ static void h_audio_open(Cpu *c) {   /* (type, samples per buffer, frequency, mo
  * release writes port<i>-<n>_... */
 static FILE *wav_f[8]; static uint32_t wav_bytes[8], wav_gen[8]; static const char *wav_dir;
 static void wav_write(uint32_t i, const void *pcm) {
-	FILE **f = wav_f; uint32_t *bytes = wav_bytes; const char *dir; static int tried;
-	if (!tried) { tried = 1; if (getenv("RECOMP_AUDIO_WAV")) f[0] = fopen(getenv("RECOMP_AUDIO_WAV"), "wb"); wav_dir = getenv("RECOMP_AUDIO_WAV_DIR"); }
+	FILE **f = wav_f; uint32_t *bytes = wav_bytes; const char *dir; static int tried; static uint32_t limit_seconds;
+	if (!tried) { tried = 1; if (getenv("RECOMP_AUDIO_WAV")) f[0] = fopen(getenv("RECOMP_AUDIO_WAV"), "wb"); wav_dir = getenv("RECOMP_AUDIO_WAV_DIR"); const char *limit = getenv("RECOMP_AUDIO_WAV_SECONDS"); if (limit) limit_seconds = (uint32_t)strtoul(limit, 0, 10); }
 	dir = wav_dir;
 	if (dir && !f[i]) {
 		char path[1024], gen[16] = "";
@@ -472,6 +472,11 @@ static void wav_write(uint32_t i, const void *pcm) {
 	}
 	if (!f[i]) return;
 	uint32_t n = port_len[i] * port_ch[i] * 2, rate = port_freq[i], ch = port_ch[i];
+	if (limit_seconds) {
+		uint64_t cap = (uint64_t)limit_seconds * rate * ch * 2;
+		if (bytes[i] >= cap) return;
+		if (n > cap - bytes[i]) n = (uint32_t)(cap - bytes[i]) / (ch * 2) * (ch * 2);
+	}
 	if (!bytes[i]) {
 		uint8_t h[44] = "RIFF\0\0\0\0WAVEfmt \x10\0\0\0\x01\0";
 		h[22] = (uint8_t)ch; memcpy(h + 24, &rate, 4); uint32_t br = rate * ch * 2; memcpy(h + 28, &br, 4);
@@ -525,6 +530,16 @@ void audio_wait_guest_at(uint64_t *vnext, uint32_t i, uint64_t len) {   /* (vnex
 	if (b) sched_block_end();
 }
 static void audio_wait_guest(uint32_t i, uint64_t len) { audio_wait_guest_at(&port_vnext[i], i, len); }
+/* A hardware backend may remove several granules from its queue at once. Queue
+ * backpressure alone then lets the guest output thread run in a burst, overtaking
+ * a game's mixer and replaying its circular buffer. Keep the port's own sample
+ * clock even with a device; a late wake may catch up by at most one granule. */
+static void audio_wait_host(uint32_t i, uint64_t len) {
+	uint64_t t = now_us();
+	if (!port_next[i] || port_next[i] + len < t) port_next[i] = t;
+	if (port_next[i] > t) { int b = sched_block_begin(); usleep((useconds_t)(port_next[i] - t)); if (b) sched_block_end(); }
+	port_next[i] += len;
+}
 static void h_audio_output(Cpu *c) {   /* (port, buffer) */
 	uint32_t i = A0 - 1;
 	if (i >= 8 || !port_len[i]) { RET(0x80260003u); return; }
@@ -544,7 +559,8 @@ static void h_audio_output(Cpu *c) {   /* (port, buffer) */
 				audio_output(port_dev[i], tmp, n * 2);
 			}
 		}
-		if (clock_fixed()) audio_wait_guest(i, (uint64_t)port_len[i] * 1000000 / port_freq[i]);
+		uint64_t len = (uint64_t)port_len[i] * 1000000 / port_freq[i];
+		if (clock_fixed()) audio_wait_guest(i, len); else audio_wait_host(i, len);
 		RET(result); return;
 	}
 	if (getenv("RECOMP_AUDIO_STATS") && A1) {   /* how loud the buffers are (silent while NGS is missing?) */
@@ -554,10 +570,7 @@ static void h_audio_output(Cpu *c) {   /* (port, buffer) */
 	}
 	uint64_t len = (uint64_t)port_len[i] * 1000000 / port_freq[i];
 	if (clock_fixed()) { audio_wait_guest(i, len); RET(result); return; }
-	uint64_t t = now_us();
-	if (!port_next[i] || port_next[i] + len < t) port_next[i] = t;
-	if (port_next[i] > t) { int b = sched_block_begin(); usleep((useconds_t)(port_next[i] - t)); if (b) sched_block_end(); }
-	port_next[i] += len;
+	audio_wait_host(i, len);
 	RET(result);
 }
 /* sceAudioOutReleasePort(port): the port is free for the next OpenPort, what it still held dropped. Persona 4 Golden,

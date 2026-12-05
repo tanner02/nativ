@@ -55,10 +55,11 @@ typedef struct {
 /* vfetch = { lo, nstream, 0, 0x3f800000 (an opaque 0 and 1.0f for the prologue) } and stream[s] = { word offset in storage buffer 0 of stream s's copy, stride, 0, 0 }: the
  * GPU-side vertex fetch (emit_vertex_fetch, below) -- the draw's lowest index and where each raw vertex stream's bytes
  * [lo*stride, ...) start in the ring; zeros for a draw whose records the CPU packed. Members 4 and 5 of the SA block
- * (bytes 1184 and 1200); then lod_bias (member 6, byte 1456), 1520 bytes in all */
+ * (bytes 1184 and 1200); then lod_bias (member 6, byte 1456) and tex_layout (member 7), 1536 bytes in all */
 typedef struct { uint32_t sa[256]; float viewport_z[4]; uint32_t win[8][4]; uint32_t tex_srgb[4];   /* tex_srgb words 2-3: the units bound at the render scale, the render scale (snap_fetch) */
                  uint32_t vfetch[4]; uint32_t stream[16][4];
-                 float lod_bias[16]; } UsseDrawUniforms;   /* lod_bias: each unit's texture LOD bias in levels (gfx.h GFX_TEX_LOD_BIAS; usse_spirv.c sample_lod), member 6 at byte 1456 */
+                 float lod_bias[16];
+                 uint32_t tex_layout[4]; } UsseDrawUniforms; /* member 7 at byte 1520: packed component counts (as UsseDraw.tex_components), then reserved */
 /* The GPU-side vertex fetch: the vertex program's prologue reads the draw's raw vertex streams (copied as they are into
  * storage buffer 0) and converts each attribute into its PA words itself, exactly as gfx_soft.c's gfx_vertex_pack does on
  * the CPU -- the plan here IS that packer's (GfxPackAttr per slotted attribute: kind 1 raw bytes, 2 F32 lanes, 3 F16

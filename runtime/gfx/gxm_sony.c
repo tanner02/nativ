@@ -798,9 +798,9 @@ static void o_transfer_downscale(Cpu *c) {
 
 /* sceGxmTransferCopy(width, height, colorKeyValue, colorKeyMask, colorKeyMode, srcFormat, srcType,
  * srcAddress, srcX, srcY, srcStride, destFormat, destType, destAddress, destX, destY, destStride,
- * syncObject, syncFlags, notification): a byte-for-byte copy -- the hardware requires srcFormat ==
- * destFormat, no conversion -- between two rectangles, each independently linear, tiled or
- * swizzled. colorKeyMode (PASS keeps matches, REJECT drops them) compares the raw bits under
+ * syncObject, syncFlags, notification): copy between two rectangles, each independently
+ * linear, tiled or swizzled. Equal-width formats retain their exact bits, including a
+ * packed colour source copied to a raw destination for later depth sampling. colorKeyMode (PASS keeps matches, REJECT drops them) compares the raw bits under
  * colorKeyMask, 32-bit formats only (Vita3K's own note: "not handled for other formats"). */
 static void o_transfer_copy(Cpu *c) {
 	uint32_t width = A0, height = A1, key_value = A2, key_mask = A3;
@@ -809,21 +809,34 @@ static void o_transfer_copy(Cpu *c) {
 	uint32_t dst_fmt = STK(7), dst_type = STK(8), dst_addr = STK(9);
 	uint32_t dst_x = STK(10), dst_y = STK(11); int32_t dst_stride = (int32_t)STK(12);
 	if (!width || !height || !src_addr || !dst_addr) return;
-	int bytes = transfer_bytes(src_fmt);
-	int ok = bytes != 0 && src_fmt == dst_fmt;
-	transfer_log_once("copy", src_fmt, (src_type >> 22) | ((dst_type >> 22) << 2) | (src_fmt == dst_fmt ? 0 : 16), width, height, ok);
+	if (transfer_log()) fprintf(stderr, "transfer copy args: %ux%u src %#x fmt %#x type %#x xy %u/%u stride %d -> dst %#x fmt %#x type %#x xy %u/%u stride %d\n",
+		width, height, src_addr, src_fmt, src_type, src_x, src_y, src_stride, dst_addr, dst_fmt, dst_type, dst_x, dst_y, dst_stride);
+	int sbytes = transfer_bytes(src_fmt), dbytes = transfer_bytes(dst_fmt);
+	int conv = src_fmt != dst_fmt;
+	/* NFS resolves its D16 depth surface by selecting one sample from each 2x2
+	 * group: an ABGR32 source word contains two adjacent depth samples, while
+	 * a GR16 destination keeps the low two byte lanes. Do not normalize these
+	 * bytes as a colour or reinterpret the source as packed RGB565. */
+	int low_gr = src_fmt == 0x00060000u && dst_fmt == 0x00040000u;
+	int ok = sbytes != 0 && dbytes != 0 && (!conv || low_gr || (sbytes == dbytes) || ((src_fmt == 0x00060000u || src_fmt == 0x00030000u || src_fmt == 0x00050000u) && (dst_fmt == 0x00060000u || dst_fmt == 0x00030000u || dst_fmt == 0x00050000u)));
+	transfer_log_once("copy", src_fmt, (src_type >> 22) | ((dst_type >> 22) << 2) | (conv ? 16 : 0), width, height, ok);
 	if (!ok) return;
+	int bytes = sbytes;
 	if (key_mode && bytes != 4) { transfer_log_once("copy colorkey", src_fmt, 0, width, height, 0); key_mode = 0; }
-	if (src_stride <= 0) src_stride = (int32_t)(width * (uint32_t)bytes);
-	if (dst_stride <= 0) dst_stride = (int32_t)(width * (uint32_t)bytes);
+	if (src_stride <= 0) src_stride = (int32_t)(width * (uint32_t)sbytes);
+	if (dst_stride <= 0) dst_stride = (int32_t)(width * (uint32_t)dbytes);
 	/* the bytes each side covers: a linear rectangle's exactly (its rows at the stride, the last one ending at the width);
 	 * a tiled or swizzled one's the same total from the surface's start, reordered (a conservative bound) */
-	uint32_t slo = src_addr, dlo = dst_addr, slen = width * height * (uint32_t)bytes, dlen = slen;
-	if (!src_type) { slo = src_addr + src_y * (uint32_t)src_stride + src_x * (uint32_t)bytes; slen = transfer_extent(width, height, (uint32_t)src_stride, bytes); }
-	if (!dst_type) { dlo = dst_addr + dst_y * (uint32_t)dst_stride + dst_x * (uint32_t)bytes; dlen = transfer_extent(width, height, (uint32_t)dst_stride, bytes); }
+	uint32_t slo = src_addr, dlo = dst_addr, slen = width * height * (uint32_t)sbytes, dlen = width * height * (uint32_t)dbytes;
+	if (!src_type) { slo = src_addr + src_y * (uint32_t)src_stride + src_x * (uint32_t)sbytes; slen = transfer_extent(width, height, (uint32_t)src_stride, sbytes); }
+	if (!dst_type) { dlo = dst_addr + dst_y * (uint32_t)dst_stride + dst_x * (uint32_t)dbytes; dlen = transfer_extent(width, height, (uint32_t)dst_stride, dbytes); }
 	uint64_t t0 = transfer_begin();
+	if (low_gr && !key_mode && !src_type && !dst_type && !src_x && !src_y && !dst_x && !dst_y
+	    && gfx_transfer_depth_copy(src_addr, width, height, (uint32_t)src_stride, dst_addr, (uint32_t)dst_stride)) {
+		transfer_end("depth copy (GPU)", t0, width, height, src_addr, dst_addr, src_fmt); return;
+	}
 	gfx_guest_reading(slo, slen); gfx_guest_writing(dlo, dlen);
-	if (!key_mode && src_type == dst_type && src_stride == dst_stride && src_x == dst_x && src_y == dst_y) {
+	if (!key_mode && sbytes == dbytes && src_type == dst_type && src_stride == dst_stride && src_x == dst_x && src_y == dst_y) {
 		/* the same layout at the same place on both sides: every pixel keeps its offset, so the copy is runs of whole bytes --
 		 * a row each for linear, the whole range for a full tiled (whole 32x32 tiles, rows the stride wide) or swizzled (power
 		 * of two) surface, whose pixels then cover [0, w x h) exactly. Assassin's Creed III: Liberation restores its 704x576
@@ -837,14 +850,26 @@ static void o_transfer_copy(Cpu *c) {
 	}
 	for (uint32_t y = 0; y < height; y++) {
 		for (uint32_t x = 0; x < width; x++) {
-			uint32_t si = transfer_index(src_x + x, src_y + y, src_stride, bytes, src_type, width, height) * (uint32_t)bytes;
-			uint32_t di = transfer_index(dst_x + x, dst_y + y, dst_stride, bytes, dst_type, width, height) * (uint32_t)bytes;
+			uint32_t si = transfer_index(src_x + x, src_y + y, src_stride, sbytes, src_type, width, height) * (uint32_t)sbytes;
+			uint32_t di = transfer_index(dst_x + x, dst_y + y, dst_stride, dbytes, dst_type, width, height) * (uint32_t)dbytes;
 			if (key_mode) {
 				uint32_t v = RD32(src_addr + si) & key_mask;
 				int match = v == (key_value & key_mask);
 				if ((key_mode == 1) != match) continue;   /* PASS(1): keep on match; REJECT(2): keep on mismatch */
 			}
-			memmove(G(dst_addr + di), G(src_addr + si), (size_t)bytes);
+			if (low_gr) {
+				WR16(dst_addr + di, RD16(src_addr + si));
+			} else if (sbytes == dbytes) {
+				memmove(G(dst_addr + di), G(src_addr + si), (size_t)sbytes);
+			} else {
+				uint8_t r = 0, g = 0, b = 0, a = 255;
+				if (src_fmt == 0x00060000u) { uint32_t v = RD32(src_addr + si); r = v & 0xff; g = (v >> 8) & 0xff; b = (v >> 16) & 0xff; a = (v >> 24) & 0xff; }
+				else if (src_fmt == 0x00050000u) { r = RD8(src_addr + si); g = RD8(src_addr + si + 1); b = RD8(src_addr + si + 2); }
+				else if (src_fmt == 0x00030000u) { uint16_t v = RD16(src_addr + si); b = (v & 31) * 255 / 31; g = ((v >> 5) & 63) * 255 / 63; r = ((v >> 11) & 31) * 255 / 31; }
+				if (dst_fmt == 0x00060000u) WR32(dst_addr + di, (uint32_t)r | ((uint32_t)g << 8) | ((uint32_t)b << 16) | ((uint32_t)a << 24));
+				else if (dst_fmt == 0x00050000u) { WR8(dst_addr + di, r); WR8(dst_addr + di + 1, g); WR8(dst_addr + di + 2, b); }
+				else if (dst_fmt == 0x00030000u) WR16(dst_addr + di, (uint16_t)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3)));
+			}
 		}
 	}
 	gfx_guest_written(dlo, dlen);

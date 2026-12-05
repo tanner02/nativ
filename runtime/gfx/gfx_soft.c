@@ -1473,7 +1473,7 @@ static void stats_init(void) {
 	const char *e = getenv("RECOMP_GFX_STATS");
 	gfx_stats = !e ? 0 : !strcmp(e, "black") ? 2 : 1;
 }
-typedef struct { float sx[3], sy[3], inv_area; int y0, y1, x0, x1; Vert v[3]; uint32_t draw; } Tri;
+typedef struct { float sx[3], sy[3], inv_area; int y0, y1, x0, x1; Vert v[3]; uint32_t draw; int front_facing; } Tri;
 static DrawRec *recs; static uint32_t nrecs, cap_recs;
 static Tri *tris; static uint32_t ntris, cap_tris;
 static GfxTarget scene_target;   /* (defined with the scene state below) */
@@ -1689,6 +1689,7 @@ int gfx_draw_clip_bounds(const GfxDraw *d, int samples, float out[6]) {
 	const uint32_t n = d->count < (uint32_t)samples ? d->count : (uint32_t)samples;
 	memset(&vd, 0, sizeof vd);
 	usse_setup_registers(vp, &vd, d->vuniforms, d->vubuf);
+	for (int u = 0; u < 16; u++) vd.tex_components |= (uint32_t)(gfx_texture_components(&d->vtex[u]) & 3) << (2 * u);
 	memset(&inst, 0, sizeof inst); usse_run_secondary(vp, &inst, &vd);
 	const int npa = usse_program_pa_words(vp) > 0 && usse_program_pa_words(vp) <= 160 ? usse_program_pa_words(vp) : 160;
 	uint64_t key = mix_words(0x84222325cbf29ce4ull ^ d->vprog, vd.sa, sizeof vd.sa / 4);
@@ -1726,6 +1727,7 @@ int gfx_bounds_prepare(GfxBoundsJob *j, const GfxDraw *d) {
 	j->vp = vp; memcpy(j->vtex, d->vtex, sizeof j->vtex);
 	memset(&j->vd, 0, sizeof j->vd);
 	usse_setup_registers(vp, &j->vd, d->vuniforms, d->vubuf);
+	for (int u = 0; u < 16; u++) j->vd.tex_components |= (uint32_t)(gfx_texture_components(&d->vtex[u]) & 3) << (2 * u);
 	memset(&inst, 0, sizeof inst); usse_run_secondary(vp, &inst, &j->vd);
 	j->npa = usse_program_pa_words(vp) > 0 && usse_program_pa_words(vp) <= 160 ? usse_program_pa_words(vp) : 160;
 	if (j->cap < GFX_BOUNDS_MAX * j->npa) { j->cap = GFX_BOUNDS_MAX * j->npa; free(j->pa); j->pa = malloc((size_t)j->cap * 4); if (!j->pa) { j->cap = 0; return 0; } }
@@ -1862,6 +1864,7 @@ static void shade_interp(const Tri *t, const DrawRec *r, int x, int y, float b0,
 	float vary[MAX_VARY];
 	for (int k = 0; k < MAX_VARY; k++) vary[k] = c0 * v0->vary[k] + c1 * v1->vary[k] + c2 * v2->vary[k];
 	UsseInst finst; memset(&finst, 0, sizeof finst);
+	finst.front_facing = t->front_facing;
 	const UsseFragLayout *fl = r->flayout;
 	for (int i = 0; i < fl->niters; i++) {
 		const UsseIter *it = &fl->iters[i];
@@ -2122,8 +2125,9 @@ static void record_tri_clipped(const Vert *a, const Vert *b, const Vert *c3) {
 	 * driver's CULL_CW/CULL_CCW name the winding to cull by that same (clip-space, pre-viewport)
 	 * sense (Vita3K's gxm_to_vulkan.cpp maps CULL_CW to culling the winding opposite its own
 	 * CCW-is-front pipeline convention, i.e. literally "cull clockwise"). */
+	float area_ndc = (xn[1] - xn[0]) * (yn[2] - yn[0]) - (xn[2] - xn[0]) * (yn[1] - yn[0]);
+	t.front_facing = area_ndc >= 0;
 	if (d->cull == 1 || d->cull == 2) {
-		float area_ndc = (xn[1] - xn[0]) * (yn[2] - yn[0]) - (xn[2] - xn[0]) * (yn[1] - yn[0]);
 		if ((d->cull == 1 && area_ndc < 0) || (d->cull == 2 && area_ndc > 0)) { ST(rec, st_culled); return; }
 	}
 	float area = (t.sx[1] - t.sx[0]) * (t.sy[2] - t.sy[0]) - (t.sx[2] - t.sx[0]) * (t.sy[1] - t.sy[0]);
@@ -2411,6 +2415,10 @@ static int render_interp(const GfxDraw *d) {
 	r->vlayout = usse_vertex_layout(vp); r->flayout = usse_fragment_layout(fp);
 	usse_setup_registers(vp, &r->vdraw, d->vuniforms, d->vubuf);
 	usse_setup_registers(fp, &r->fdraw, d->funiforms, d->fubuf);
+	for (int u = 0; u < 16; u++) {
+		r->vdraw.tex_components |= (uint32_t)(gfx_texture_components(&d->vtex[u]) & 3) << (2 * u);
+		r->fdraw.tex_components |= (uint32_t)(gfx_texture_components(&d->tex[u]) & 3) << (2 * u);
+	}
 	UsseInst scratch;
 	/* RECOMP_TRACE_DRAW=k: RECOMP_USSE_TRACE for that draw alone -- both secondary programs here,
 	 * then its first vertex (fetch_interp); RECOMP_DEBUG_DRAW covers its fragments */

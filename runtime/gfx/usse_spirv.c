@@ -57,7 +57,7 @@ enum { SpvStorageUniformConstant = 0, SpvStorageInput = 1, SpvStorageUniform = 2
 enum { SpvExecModelVertex = 0, SpvExecModelFragment = 4 };
 enum { SpvDecorationLocation = 30, SpvDecorationBinding = 33, SpvDecorationDescriptorSet = 34,
        SpvDecorationBuiltIn = 11, SpvDecorationFlat = 14, SpvDecorationBlock = 2, SpvDecorationOffset = 35, SpvDecorationInputAttachmentIndex = 43 };
-enum { SpvBuiltInPosition = 0, SpvBuiltInVertexIndex = 42, SpvBuiltInFragDepth = 22, SpvBuiltInFragCoord = 15 };
+enum { SpvBuiltInPosition = 0, SpvBuiltInVertexIndex = 42, SpvBuiltInFragDepth = 22, SpvBuiltInFragCoord = 15, SpvBuiltInFrontFacing = 17 };
 enum { GLSLRoundEven = 2, GLSLFAbs = 4, GLSLFloor = 8, GLSLFClamp = 43, GLSLLog2 = 30, GLSLExp2 = 29, GLSLSqrt = 31, GLSLInverseSqrt = 32, GLSLFMin = 37, GLSLFMax = 40, GLSLPow = 26 };
 
 /* ---------------------------------------------------------------- growable word buffer */
@@ -191,6 +191,7 @@ typedef struct {
 	uint32_t var_vary[16];             /* vertex: Output vec4 per Location; fragment: Input vec4 per Location (word group (loc*4+4)) */
 	int nvary;
 	uint32_t var_frag_color;            /* fragment: Output vec4 colour */
+	uint32_t var_front_facing;          /* GLOBAL16: fragment side, used for two-sided material normals */
 	uint32_t var_frag_coord, fetch_var, t_img2d, t_subpass; int fetch;   /* fetch: 0 none, 1 the sampled framebuffer copy, 2 the input attachment (framebuffer fetch) -- usse_spirv_set_fetch_mode; 3 zeros, 4 zeros then ones in a second run (usse_spirv_set_fetch_zero) */
 	char why[120];       /* the first reason this program was given up on, for SpirvModule.err */
 	uint32_t var_vprobe; /* RECOMP_PROBE=T|P|O... (vertex mode): the vertex's snapshot travels to the fragment as a flat varying at Location nvary */
@@ -487,6 +488,11 @@ static uint32_t float_to_lane_norm_spv(Spv *s, uint32_t v, int type) {
 static int fpi_widened(const UOperand *o) { return o->bank == BK_FPI && o->type == TY_F16; }
 static RegPtr fpi_word(Gen *g, const UOperand *o, int repeat_off, int ch) { return bank_ptr(g, BK_FPI, ((int)o->num + repeat_off) * 4 + ch); }
 /* read one component (post-swizzle) as a raw lane, sign-extended for signed types -- read_i32 */
+static uint32_t global_word(Gen *g, int num) {
+	Spv *s = &g->s;
+	if (num != 16 || !g->var_front_facing) return c_uint(s, 0);
+	return result3(s, &s->func, SpvOpSelect, t_uint(s), load(s, t_bool(s), g->var_front_facing), c_uint(s, 1), c_uint(s, 0));
+}
 static uint32_t read_raw_comp(Gen *g, const UOperand *o, int repeat_off, int comp, int *ok) {
 	Spv *s = &g->s;
 	int ch = o->swiz[comp & 3];
@@ -499,7 +505,8 @@ static uint32_t read_raw_comp(Gen *g, const UOperand *o, int repeat_off, int com
 		if (bits < 32 && (o->type == TY_S8 || o->type == TY_S16 || o->type == TY_C10) && (raw & (1u << (bits - 1)))) raw |= ~((1u << bits) - 1);
 		v = c_uint(s, raw);
 	}
-	else if (o->bank == BK_NONE || o->bank == BK_GLOBAL) v = c_uint(s, 0);
+	else if (o->bank == BK_GLOBAL) v = extract_lane_spv(s, global_word(g, o->num + repeat_off + ch / lpw_of(o->type)), o->type, ch % lpw_of(o->type));
+	else if (o->bank == BK_NONE) v = c_uint(s, 0);
 	else if (fpi_widened(o)) {   /* the F32 word as the half the operand asks for */
 		RegPtr p = fpi_word(g, o, repeat_off, ch);
 		if (!p.ok) { *ok = 0; return c_uint(s, 0); }
@@ -551,7 +558,8 @@ static uint32_t read_comp_f(Gen *g, const UOperand *o, int repeat_off, int comp,
 		} else { uint32_t word = usse_fpconst[o->num & 63][ch & 1]; float fv; memcpy(&fv, &word, 4); v = c_float(s, fv); }
 	}
 	else if (o->bank == BK_IMM) v = c_float(s, (float)(int32_t)o->num);
-	else if (o->bank == BK_NONE || o->bank == BK_GLOBAL) v = c_float(s, 0);
+	else if (o->bank == BK_GLOBAL) v = lane_to_float_spv(s, extract_lane_spv(s, global_word(g, o->num + repeat_off + ch / lpw_of(o->type)), o->type, ch % lpw_of(o->type)), o->type);
+	else if (o->bank == BK_NONE) v = c_float(s, 0);
 	else if (fpi_widened(o)) {   /* the F32 word itself, unrounded (usse.c's read_f32) */
 		RegPtr p = fpi_word(g, o, repeat_off, ch);
 		if (!p.ok) { *supported = 0; return c_float(s, 0); }
@@ -923,7 +931,8 @@ static void emit_vpck(Gen *g, const UOp *op, int *ok) {
 				word = c_uint(s, usse_fpconst[((int)src->num + wi / 2) & 63][wi & 1]);
 			}
 			else if (src->bank == BK_IMM) word = c_uint(s, src->num);
-			else if (src->bank == BK_GLOBAL || src->bank == BK_NONE) word = c_uint(s, 0);   /* usse.c's bank_read_raw: these read as 0 */
+			else if (src->bank == BK_GLOBAL) word = global_word(g, base + idx / lpw);
+			else if (src->bank == BK_NONE) word = c_uint(s, 0);
 			else if (src->bank == BK_IDXD1 || src->bank == BK_IDXD2) {
 				RegPtr p = idx_ptr(g, src, (src == &op->s1 ? off1 : off2) + idx / lpw);
 				if (!p.ok) { *ok = 0; return; }
@@ -1262,6 +1271,16 @@ static void emit_smp(Gen *g, const UOp *op, const uint32_t sa_tex_unit[256], int
 	else texel = sample_lod(g, slot, unit, coord, op->sub2, lodv, grad);
 	texel = srgb_fixup(g, unit, texel);
 	int f16 = (op->sub3 == 2);
+	if (op->sub3 < 2) { /* Leave the native/packed result path unchanged. */
+		for (int c = 0; c < 4; c++) if (op->mask & (1 << c)) write_comp_f(g, &op->dst, 0, c, composite_extract1(s, t_float(s), texel, (uint32_t)c), ok);
+		return;
+	}
+	/* The same GXP is cached across texture bindings: the sample's register
+	 * footprint is draw state, not the four-channel shape of the host texture. */
+	uint32_t lp = nid(s);
+	INS(&s->func, SpvOpAccessChain, g->ptr_sa_u, lp, g->var_sa, c_uint(s, 7), c_uint(s, 0));
+	uint32_t nc = uop2(s, SpvOpBitwiseAnd, uop2(s, SpvOpShiftRightLogical, load(s, t_uint(s), lp), c_uint(s, 2u * (unit & 15))), c_uint(s, 3));
+	nc = result3(s, &s->func, SpvOpSelect, t_uint(s), result2(s, &s->func, SpvOpIEqual, t_bool(s), nc, c_uint(s, 0)), c_uint(s, 4), nc);
 	for (int c = 0; c < 4; c++) if (op->mask & (1 << c)) {
 		/* OpCompositeExtract: ResultType ResultId Composite, Literal Index -- the index is a raw
 		 * literal word, not an <id>, so this goes straight through nid()+INS(), not result1/2/3
@@ -1269,7 +1288,15 @@ static void emit_smp(Gen *g, const UOp *op, const uint32_t sa_tex_unit[256], int
 		 * incomplete OpCompositeExtract via result1 -- missing its required index operand entirely
 		 * -- silently corrupted every instruction after it in the stream, caught by spirv-val) */
 		uint32_t id = composite_extract1(s, t_float(s), texel, (uint32_t)c);
-		if (f16) write_comp_f16(g, &op->dst, 0, c, id, ok); else write_comp_f(g, &op->dst, 0, c, id, ok);
+		UOperand dst = op->dst; if (f16) dst.type = TY_F16;
+		if (!c) { write_comp_f(g, &dst, 0, c, id, ok); continue; }
+		int lane; RegPtr p = lane_ptr(g, &dst, 0, c, &lane);
+		if (!p.ok) { *ok = 0; return; }
+		uint32_t old = load(s, t_uint(s), p.ptr), raw = float_to_lane_spv(s, id, dst.type);
+		if (f16) raw = bitfield_insert(s, old, raw, c_uint(s, (uint32_t)(lane * 16)), c_uint(s, 16));
+		uint32_t enabled = result2(s, &s->func, SpvOpUGreaterThan, t_bool(s), nc, c_uint(s, (uint32_t)c));
+		/* Select raw words, preserving unused half lanes and integer/NaN payloads. */
+		store(s, p.ptr, result3(s, &s->func, SpvOpSelect, t_uint(s), enabled, raw, old));
 	}
 }
 static void emit_depthf(Gen *g, const UOp *op, int *ok) {
@@ -2186,9 +2213,11 @@ SpirvModule usse_spirv_translate(const UsseProgram *prog, const UsseVertexLayout
 
 	/* pre-scan (before any code is emitted: everything declared here may be referenced by the
 	 * function body, and SPIR-V ids must be defined before use) */
-	int uses_depth = 0; int ok = 1;
+	int uses_depth = 0, uses_face = 0; int ok = 1;
 	for (int i = 0; i < n; i++) {
 		if (code[i].op == OP_DEPTHF) uses_depth = 1;
+		const UOperand *src[3] = { &code[i].s0, &code[i].s1, &code[i].s2 };
+		for (int k = 0; k < 3; k++) if (src[k]->bank == BK_GLOBAL && src[k]->num == 16) uses_face = 1;
 		if (code[i].op == OP_SMP) {
 			int unit = resolve_smp_unit(&code[i], sa_tex_unit);
 			if (unit >= 0 && sampler_slot(&g, unit) < 0 && g.nsmp < 16) g.smp_units[g.nsmp++] = unit;
@@ -2242,7 +2271,7 @@ SpirvModule usse_spirv_translate(const UsseProgram *prog, const UsseVertexLayout
 	/* member 6: the units' LOD biases (UsseDrawUniforms.lod_bias, sample_lod) at 1456, as float bits */
 	uint32_t arr4v = t_array(s, t_vec(s, t_u, 4), c_uint(s, 4), 4);
 	INS(&s->decos, SpvOpDecorate, arr4v, 6 /*ArrayStride*/, 16);
-	uint32_t sa_struct = nid(s); { uint32_t sm[8] = { sa_struct, arr64, t_vec(s, t_float(s), 4), arr8, t_vec(s, t_u, 4), t_vec(s, t_u, 4), arr16v, arr4v }; ins(&s->types, 30 /*OpTypeStruct*/, 8, sm); }
+	uint32_t sa_struct = nid(s); { uint32_t sm[9] = { sa_struct, arr64, t_vec(s, t_float(s), 4), arr8, t_vec(s, t_u, 4), t_vec(s, t_u, 4), arr16v, arr4v, t_vec(s, t_u, 4) }; ins(&s->types, 30 /*OpTypeStruct*/, 9, sm); }
 	INS(&s->decos, SpvOpDecorate, sa_struct, SpvDecorationBlock);
 	INS(&s->decos, SpvOpMemberDecorate, sa_struct, 0, SpvDecorationOffset, 0);
 	INS(&s->decos, SpvOpMemberDecorate, sa_struct, 1, SpvDecorationOffset, 1024);
@@ -2251,6 +2280,7 @@ SpirvModule usse_spirv_translate(const UsseProgram *prog, const UsseVertexLayout
 	INS(&s->decos, SpvOpMemberDecorate, sa_struct, 4, SpvDecorationOffset, 1184);
 	INS(&s->decos, SpvOpMemberDecorate, sa_struct, 5, SpvDecorationOffset, 1200);
 	INS(&s->decos, SpvOpMemberDecorate, sa_struct, 6, SpvDecorationOffset, 1456);
+	INS(&s->decos, SpvOpMemberDecorate, sa_struct, 7, SpvDecorationOffset, 1520);
 	g.var_sa = global_var(s, t_ptr(s, SpvStorageUniform, sa_struct), SpvStorageUniform, 0);
 	INS(&s->decos, SpvOpDecorate, g.var_sa, SpvDecorationDescriptorSet, (uint32_t)(g.is_fragment ? 3 : 1));
 	INS(&s->decos, SpvOpDecorate, g.var_sa, SpvDecorationBinding, 0);
@@ -2353,6 +2383,10 @@ SpirvModule usse_spirv_translate(const UsseProgram *prog, const UsseVertexLayout
 	if (g.is_fragment) {
 		g.var_frag_color = global_var(s, t_ptr(s, SpvStorageOutput, t_v4), SpvStorageOutput, 0);
 		INS(&s->decos, SpvOpDecorate, g.var_frag_color, SpvDecorationLocation, 0);
+		if (uses_face) {
+			g.var_front_facing = global_var(s, t_ptr(s, SpvStorageInput, t_bool(s)), SpvStorageInput, 0);
+			INS(&s->decos, SpvOpDecorate, g.var_front_facing, SpvDecorationBuiltIn, SpvBuiltInFrontFacing);
+		}
 		if (uses_depth) {
 			g.var_frag_depth = global_var(s, t_ptr(s, SpvStorageOutput, t_float(s)), SpvStorageOutput, 0);
 			INS(&s->decos, SpvOpDecorate, g.var_frag_depth, SpvDecorationBuiltIn, SpvBuiltInFragDepth);
@@ -2640,6 +2674,7 @@ SpirvModule usse_spirv_translate(const UsseProgram *prog, const UsseVertexLayout
 	if (g.var_frag_color) iface[niface++] = g.var_frag_color;
 	if (g.var_frag_depth) iface[niface++] = g.var_frag_depth;
 	if (g.var_frag_coord) iface[niface++] = g.var_frag_coord;
+	if (g.var_front_facing) iface[niface++] = g.var_front_facing;
 	m.frag_fetch = g.fetch;
 	module_header(s, g.is_fragment, entry_fn, iface, niface);
 	finish_module(&m, s, entry_fn);

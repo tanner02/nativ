@@ -40,6 +40,7 @@ static int requested;           /* by gfxcap_request, not the environment */
 static long frame;              /* presents so far */
 static FILE *out;
 static int done;
+static unsigned frame_draws;
 typedef struct { uint32_t lo, hi; uint8_t *shadow; } Range;
 static Range ranges[65]; static int nranges;
 static uint64_t bytes_written;
@@ -55,6 +56,7 @@ void gfxcap_request(void) {
 	const char *n = getenv("RECOMP_CAPTURE_FRAMES");
 	nframes = n && atol(n) > 0 ? atol(n) : 3;
 	want = frame + 1; done = 0; requested = 1;
+	frame_draws = 0;
 	pthread_mutex_unlock(&lock);
 }
 static int capturing(void);
@@ -106,8 +108,9 @@ static void sync_memory(void) {
 }
 static void begin_if_needed(void) {
 	if (out) return;
-	char path[256]; const char *e = getenv("RECOMP_CAPTURE_FILE");
+	char path[1024]; const char *e = getenv("RECOMP_CAPTURE_FILE"), *dir = getenv("RECOMP_CAPTURE_DIR");
 	if (e && !requested) snprintf(path, sizeof path, "%s", e);
+	else if (dir && *dir) snprintf(path, sizeof path, "%s/frame_%ld.vfc", dir, want);
 	else if (!access("captures", F_OK)) snprintf(path, sizeof path, "captures/frame_%ld.vfc", want);
 	else snprintf(path, sizeof path, "capture_%ld.vfc", want);
 	gfx_sync_to_guest();   /* the GPU path's render targets into guest memory: the snapshot's starting state */
@@ -127,7 +130,7 @@ void gfxcap_scene(const GfxTarget *t) {
 void gfxcap_draw(const GfxDraw *d) {
 	if (want == -1) return;
 	pthread_mutex_lock(&lock);
-	if (capturing() && out) { sync_memory(); record("DRW2", d, sizeof *d); }   /* DRW2: GfxTexture with its palette (gfxreplay.c reads DRAW too) */
+	if (capturing() && out) { sync_memory(); record("DRW2", d, sizeof *d); frame_draws++; }   /* DRW2: GfxTexture with its palette (gfxreplay.c reads DRAW too) */
 	pthread_mutex_unlock(&lock);
 }
 void gfxcap_end_scene(void) {
@@ -139,13 +142,20 @@ void gfxcap_end_scene(void) {
 void gfxcap_present(uint32_t base, uint32_t width, uint32_t height, uint32_t pitch, uint32_t format) {
 	pthread_mutex_lock(&lock);
 	if (capturing()) {
+		/* The iOS menu can request a capture while gameplay is paused. Display-queue
+		 * presents still happen then; keep the request armed until a drawn frame.
+		 * Scripted captures retain their exact frame numbering, even without draws. */
+		const char *wait_draw = getenv("RECOMP_CAPTURE_WAIT_DRAW");
+		if (requested && wait_draw && atoi(wait_draw) && !frame_draws) {
+			want++; frame++; pthread_mutex_unlock(&lock); return;
+		}
 		begin_if_needed();
 		if (out) {
 			sync_memory();
 			uint32_t p[5] = {base, width, height, pitch, format};
 			record("PRES", p, sizeof p);
 		}
-		if (out && frame + 1 < want + nframes) { frame++; pthread_mutex_unlock(&lock); return; }   /* more frames to go */
+		if (out && frame + 1 < want + nframes) { frame_draws = 0; frame++; pthread_mutex_unlock(&lock); return; }   /* more frames to go */
 		if (out) {
 			record("DONE", 0, 0);
 			fclose(out); out = 0;
@@ -156,6 +166,7 @@ void gfxcap_present(uint32_t base, uint32_t width, uint32_t height, uint32_t pit
 		}
 		done = 1;
 	}
+	frame_draws = 0;
 	frame++;
 	pthread_mutex_unlock(&lock);
 }

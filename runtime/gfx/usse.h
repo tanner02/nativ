@@ -28,6 +28,7 @@ typedef struct {
 	uint8_t p[4];         /* predicates p0..p3 */
 	uint32_t idx[2];      /* index registers idx1, idx2 */
 	int killed;            /* KILL executed */
+	uint32_t front_facing; /* fragment side flag (GLOBAL16 bit 0), CCW in guest clip space */
 	int depth_written; float depth;   /* DEPTHF */
 	uint32_t thread_buf;    /* guest scratch for container 18 (thread buffer), one per draw, reused per instance */
 	uint32_t probe;          /* RECOMP_PROBE ...@k: the register word after primary instruction k (usse.c's run_program; gfx_soft.c shows it) */
@@ -45,6 +46,7 @@ typedef struct {
 	 * their blend weight -- 0 over 0, 1 over our "10" -- and every quad copied the pre-water scene over
 	 * the river up to its borders */
 	uint8_t sa_unit[256];
+	uint32_t tex_components; /* two bits/unit: 1/2/3 components, zero means four */
 } UsseDraw;
 
 /* resolved from the vertex GXP's attribute parameters + varyings block (usse_vertex_layout) */

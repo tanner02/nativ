@@ -461,12 +461,14 @@ This section describes the registers a program works on: the banks, how operands
 | OUTPUT (O) | `o` | 80 words | yes | vertex outputs, fragment native color |
 | FPINTERNAL (GPI) | `i` | 3–4 registers × **128 bits** | yes | ALU-internal registers, used by VMAD/VDP/VDUAL |
 | SPECIAL | — | — | — | encoding only: resolves to GLOBAL or FPCONSTANT (§2.3) |
-| GLOBAL | (none) | unknown (6-bit number) | — | global registers. Vita3K has no storage for them and reads them as 0. |
+| GLOBAL | `g` | 6-bit number | no | Nativ models G16 bit 0 as fragment facing; other registers read as 0. See the inference note below. |
 | FPCONSTANT | `c` | 64 × 64 bits, read-only | — | hardware constant ROM (§2.7) |
 | IMMEDIATE | `#n` | — | — | the register-number field is the value (§2.6) |
 | INDEX | `idx` | 2 | yes | index registers idx1/idx2 for INDEXED addressing |
 | INDEXED1 / INDEXED2 | `r[idx1*2+k]` | — | — | indirect addressing through idx1/idx2 (§2.4) |
 | PREDICATE | `p` | 4 booleans, p0–p3 | yes | condition flags written by VTST |
+
+**G16 facing inference (NFS Most Wanted):** the captured glass shader `0x132a2700` and material variants `0x1329df00` / `0x132cfb80` test G16 bit 0 before selecting a surface normal's sign. Returning zero unconditionally flips a visible front-facing window's normal, saturating its Fresnel opacity to 1. Nativ now supplies CCW-in-guest-clip-space facing from the software triangle setup and SPIR-V `FrontFacing` on the GPU. At captured draw 234, pixel (330,214), both paths produce alpha 0.749023 instead of 1; lamp-cover samples produce approximately 0.025. Synthetic GPU tests verify the flag changes with winding. This mapping is inferred from shader use and material behaviour, rather than a direct hardware-register trace.
 
 "Per-instance" banks are private to each vertex or fragment. SA is shared, read-only during the
 primary program.

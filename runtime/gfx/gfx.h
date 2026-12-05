@@ -261,6 +261,10 @@ void gfx_guest_written(uint32_t addr, uint32_t len);
 void gfx_gpu_guest_reading(uint32_t addr, uint32_t len);   /* the host is about to READ guest memory (a transfer's source): overlapping GPU-drawn targets download first, nothing is marked changed */
 void gfx_guest_reading(uint32_t addr, uint32_t len);
 /* sceGxmTransferDownscale on the GPU when its source is a GPU colour target (gfx_gpu.c): 1 done, 0 the caller's CPU path */
+/* ABGR32 -> GR16 transfer: preserve the low two byte lanes of each source word.
+ * GPU-owned D16 surfaces resolve directly to a U16 colour target. */
+int gfx_gpu_transfer_depth_copy(uint32_t src, uint32_t w, uint32_t h, uint32_t sstride, uint32_t dst, uint32_t dstride);
+int gfx_transfer_depth_copy(uint32_t src, uint32_t w, uint32_t h, uint32_t sstride, uint32_t dst, uint32_t dstride);
 int gfx_gpu_transfer_downscale(uint32_t src, uint32_t sw, uint32_t sh, uint32_t sstride, uint32_t dst, uint32_t dstride);
 int gfx_transfer_downscale(uint32_t src, uint32_t sw, uint32_t sh, uint32_t sstride, uint32_t dst, uint32_t dstride);
 void gfx_vis_write(uint32_t addr, uint32_t count);   /* a visibility counter's result into guest memory (gfx_dispatch.c: bracketed as a host write) */
@@ -319,6 +323,20 @@ int gfx_target_plain_rgba8(const GfxTarget *t);   /* a linear U8U8U8U8 surface i
 /* gfx_soft.c's own raw bytes/pixel for a target's declared colour format (1/2/4/8) */
 int gfx_target_bpp(const GfxTarget *t);
 int gfx_texture_bpp(const GfxTexture *t);   /* bytes per texel of the texture's format, 0 for a block format (gfx_soft.c) */
+/* Converted SMP writes the components supplied by the texture format. Expanded
+ * swizzles supply four; native R / GR leave the following shader registers alone. */
+static inline int gfx_texture_components(const GfxTexture *t) {
+	uint32_t base = t->format & 0x9f000000u, swizzle = t->format & 0x7000u;
+	if (base == 0x15000000u) return 1; /* X8U24 */
+	if (swizzle) return 4;
+	switch (base) {
+	case 0x00000000u: case 0x01000000u: case 0x09000000u: case 0x0a000000u:
+	case 0x0b000000u: case 0x12000000u: case 0x13000000u: case 0x17000000u: case 0x18000000u: return 1;
+	case 0x07000000u: case 0x08000000u: case 0x0f000000u: case 0x10000000u:
+	case 0x11000000u: case 0x1e000000u: case 0x1f000000u: return 2;
+	default: return 4;
+	}
+}
 /* gfx_soft.c's depth/stencil surface decode (its force-load): w*h depth values (0..1) and stencil
  * bytes from guest memory in the surface's declared format, background values where it has no plane */
 void gfx_decode_depth_stencil(const GfxTarget *t, uint32_t w, uint32_t h, float *z, uint8_t *st);

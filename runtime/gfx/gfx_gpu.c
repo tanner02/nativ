@@ -4563,6 +4563,71 @@ int gfxcap_active(void);   /* gfx_capture.c */
  * with the snapshot it took the strip's per-frame wait and download out of the Mac's frame too (Killzone 1.00's recorded level,
  * unpaced: 76 -> 95 fps median of three on the M4 Pro) */
 static int gpu_transfer_on(void) { static int v = -1; if (v < 0) { const char *e = getenv("RECOMP_GPU_TRANSFER"); v = e && *e ? *e != '0' : 1; } return v; }
+/* Keep a resolved U16 target usable as a depth attachment without downloading it
+ * and uploading it again. The existing preload shader writes its normalized red
+ * channel to depth, so the sampler and attachment retain the same 16-bit values. */
+static int depth_transfer_publish(TargetEntry *d) {
+	if (!preload_pipeline(-1)) return 0;
+	GfxTarget t = { .data = d->addr, .width = d->width, .height = d->height, .stride = d->width,
+		.depth = 1, .ds_data = d->addr, .ds_stride = d->width, .ds_format = 0x02444000u, .ds_force_store = 1 };
+	DepthEntry *e = depth_entry_for(&t, d->sx, d->sy, 0); if (!e || !e->tex) return 0;
+	SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(gpu()); if (!cmd) return 0;
+	SDL_GPUDepthStencilTargetInfo ds = { .texture = e->tex, .load_op = SDL_GPU_LOADOP_DONT_CARE, .store_op = SDL_GPU_STOREOP_STORE,
+		.stencil_load_op = SDL_GPU_LOADOP_CLEAR, .stencil_store_op = SDL_GPU_STOREOP_STORE, .clear_stencil = 0 };
+	SDL_GPURenderPass *rp = SDL_BeginGPURenderPass(cmd, 0, 0, &ds);
+	SDL_BindGPUGraphicsPipeline(rp, preload_pipeline(-1));
+	SDL_GPUTextureSamplerBinding tb = { d->color, nearest_sampler() }; SDL_BindGPUFragmentSamplers(rp, 0, &tb, 1);
+	SDL_DrawGPUPrimitives(rp, 3, 1, 0, 0); SDL_EndGPURenderPass(rp);
+	SDL_SubmitGPUCommandBuffer(cmd);
+	e->gpu_newer = 1; e->stored_ok = 0; e->gen = e->zgen = d->gen; e->pre_hash = 0;
+	return 1;
+}
+/* D16 depth is GPU-owned: the ordinary guest-read synchronizer only downloads
+ * colour targets. Resolve a low-GR transfer directly through the depth view so
+ * copying a multisampled depth surface cannot propagate stale guest memory. */
+int gfx_gpu_transfer_depth_copy(uint32_t src, uint32_t w, uint32_t h, uint32_t sstride, uint32_t dst, uint32_t dstride) {
+	if (!gpu() || !w || !h || sstride % 4 || dstride != 2u * w) return 0;
+	DepthEntry *s = 0;
+	for (int i = 0; i < MAXDEPTHG; i++) {
+		DepthEntry *e = &depthsg[i];
+		if (!e->tex || !e->gpu_newer || e->fmt != 0x02444000u || e->type || src < e->key) continue;
+		uint32_t mx = e->msx ? e->msx : 1, my = e->msy ? e->msy : 1;
+		uint64_t off = (uint64_t)src - e->key, end = off + (uint64_t)(h - 1) * sstride + (uint64_t)w * 4;
+		if (off % 4 || !e->ds_stride || sstride < 4u * w || end > (uint64_t)e->ds_stride * e->h * my * 2) continue;
+		/* A row may skip samples/rows, but must not cross the source row. */
+		if ((off % (2u * e->ds_stride)) + (uint64_t)w * 4 > 2ull * e->ds_stride) continue;
+		if (sstride % (2u * e->ds_stride) || e->ds_stride < e->w * mx) continue;
+		if (!s || e->gen > s->gen) s = e;
+	}
+	if (!s) return 0;
+	uint32_t my = s->msy ? s->msy : 1;
+	uint64_t shi = (uint64_t)s->key + (uint64_t)s->ds_stride * s->h * my * 2;
+	if ((uint64_t)dst < shi && (uint64_t)dst + (uint64_t)dstride * h > s->key) return 0;
+	GfxTarget dt = { dst, 0x40800000u /* U16_R */, w, h, w, 0 };
+	TargetEntry *d = get_target(&dt);
+	if (!d || (scene_open && d == scene_entry) || d->sx != s->sx || d->sy != s->sy) return 0;
+	SDL_GPUTextureFormat fmt = kind_format(d->kind);
+	if (!view_pipeline_general(1, fmt)) return 0;
+	batch_flush("depth transfer");
+	ViewU u = {0}; u.off_bytes = src - s->key; u.tex_stride = sstride / 4; u.tgt_stride = s->ds_stride;
+	u.tex_bpp = 4; u.tgt_bpp = 2; u.mode = 1; u.tgt_w = s->w; u.tgt_h = s->h;
+	u.scale = s->sx; u.scale_y = s->sy; u.ms_x = s->msx; u.ms_y = s->msy; u.vfmt = (uint32_t)fmt;
+	SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(gpu()); if (!cmd) return 0;
+	view_pass(cmd, d->color, s->stored_ok ? s->stored : s->tex, 1, &u);
+	SDL_SubmitGPUCommandBuffer(cmd);
+	d->cpu_dirty = 0; d->gpu_dirty = 1; d->gen = ++write_clock; box_all(d);
+	d->prev_drawn_frame = d->drawn_frame; d->drawn_frame = gpu_frame_no; d->used = ++target_clock;
+	/* Retire depth aliases before publishing the replacement attachment. */
+	for (int i = 0; i < MAXDEPTHG; i++) {
+		DepthEntry *e = &depthsg[i]; if (!e->tex) continue;
+		uint64_t end = (uint64_t)e->key + (uint64_t)e->ds_stride * e->h * (e->msy ? e->msy : 1u) * (e->fmt == 0x02444000u ? 2u : 4u);
+		if ((uint64_t)dst < end && (uint64_t)dst + (uint64_t)dstride * h > e->key) e->gpu_newer = e->stored_ok = 0;
+	}
+	int published = depth_transfer_publish(d);
+	if (!published || gfxcap_active()) { sync_why = "(resolved depth transfer)"; target_download_to_guest(d); }
+
+	return 1;
+}
 int gfx_gpu_transfer_downscale(uint32_t src, uint32_t sw, uint32_t sh, uint32_t sstride, uint32_t dst, uint32_t dstride) {
 	if (!gpu() || !gpu_transfer_on() || gfxcap_active()) return 0;
 	static int trace = -1; if (trace < 0) trace = getenv("RECOMP_GPU_TRANSFER_TRACE") != 0;   /* RECOMP_GPU_TRANSFER_TRACE=1: why a transfer stayed on the CPU */
@@ -6480,9 +6545,12 @@ void gfx_gpu_draw(const GfxDraw *d) {
 		memset(b->vu.win, 0, sizeof b->vu.win); memset(b->fu.win, 0, sizeof b->fu.win); memcpy(b->vu.win, win, (size_t)nwin * sizeof win[0]);
 		if (fs->nldst) memcpy(b->fu.win, ldst_win, (size_t)(fs->nldst < 8 ? fs->nldst : 8) * sizeof ldst_win[0]);   /* the fragment LDST targets (emit_ldst_target) */
 		b->fu.tex_srgb[0] = srgb_dec; b->fu.tex_srgb[1] = srgb_enc; b->fu.tex_srgb[2] = scaled_units;
+		memset(b->fu.tex_layout, 0, sizeof b->fu.tex_layout); memset(b->vu.tex_layout, 0, sizeof b->vu.tex_layout);
 		for (int u = 0; u < 16; u++) {   /* each unit's texture LOD bias (usse_spirv.c sample_lod) */
 			b->fu.lod_bias[u] = d->tex[u].data ? GFX_TEX_LOD_BIAS(d->tex[u].format) : 0.0f;
 			b->vu.lod_bias[u] = d->vtex[u].data ? GFX_TEX_LOD_BIAS(d->vtex[u].format) : 0.0f;
+			b->fu.tex_layout[0] |= (uint32_t)(gfx_texture_components(&d->tex[u]) & 3) << (2 * u);
+			b->vu.tex_layout[0] |= (uint32_t)(gfx_texture_components(&d->vtex[u]) & 3) << (2 * u);
 		}
 		b->vu.tex_srgb[0] = v_srgb_dec; b->vu.tex_srgb[1] = v_srgb_enc; b->vu.tex_srgb[2] = v_scaled;   /* the vertex stage's own units */ b->vu.tex_srgb[3] = b->fu.tex_srgb[3] = snap_scale(snap_mask);   /* snap_fetch: x | y << 16, the snapped target's scale */
 		/* the GPU-side fetch's lowest index and each stream copy's ring word offset (emit_vertex_fetch); zeros for the packer's records (cleared above) */

@@ -211,3 +211,33 @@ libavcodec.
     cc -O1 -g -w $INC audiodec_test.c ../../third_party/libatrac9/*.c -lm -lpthread -o /tmp/audiodec_test [-DRECOMP_AVCODEC $(pkg-config --cflags --libs libavcodec libavutil)] && /tmp/audiodec_test
 
 It prints `all passed`.
+
+### Host audio queue pacing
+
+`python3 runtime/tests/audio_queue_test.py` extracts the audio section of `window.c` and supplies deterministic device reads. It checks that batched reads do not repeatedly insert A/V-delay silence and that device frames are converted to the input rate. It needs a C compiler and SDL3 headers, but no SDL library or audio hardware. If SDL3 has no pkg-config entry, set `SDL_CFLAGS` to its include flags.
+
+`python3 runtime/tests/audio_pacing_test.py` exercises the actual audio output import with batched device reads and a four-slot guest ring. It verifies continuous block order, per-port clocks, and recovery after a long interruption. It needs a C compiler and no game files or audio device.
+
+`python3 runtime/tests/gxm_transfer_test.py` checks the real GXM transfer observer with packed-to-raw words (including NaN bit patterns), rectangle bounds, offsets, strides and tiled layout. It needs a C compiler and no game files.
+
+`python3 runtime/tests/gpu_depth_transfer_test.py` checks the actual GPU depth-transfer routing with stubbed SDL calls: GPU ownership, multisample address mapping, bounds, capture publication and invalidation of destination depth aliases. Actual shader execution requires the device.
+
+`python3 runtime/tests/gfx_capture_path_test.py` opens the actual graphics capture writer from a read-only app directory and checks menu captures use the configured writable directory while explicit scripted paths retain precedence.
+
+`python3 runtime/tests/gfx_capture_timing_test.py` exercises the actual recorder across repeated paused presents: manual captures configured to wait for draws remain armed, while scripted captures preserve exact frame timing even for empty frames.
+
+`python3 runtime/tests/usse_sample_width_test.py` checks the actual sample executor preserves adjacent live registers for scalar, pair and RGBA results in F32 and packed F16, including raw NaN payloads, expanded swizzles and texture unit 15. An optional output directory also emits synthetic SPIR-V shaders for cross-compilation checks.
+
+
+`python3 runtime/tests/usse_face_flag_test.py` checks front/back G16 reads and preserves the zero fallback for unknown globals. An optional output path emits a minimal SPIR-V test shader for a native GPU winding check.
+
+
+`python3 runtime/tests/ngs_lifetime_test.py` exercises the actual NGS handlers and mixer with a 128-bus chain, paused-bus silence, 100 car-rack replacements, stale voice/patch handles (including volume/remove calls after slot reuse), patch cleanup, deferred release callbacks and capacity errors.
+
+`python3 runtime/tests/ngs_decode_error_test.py` drives the actual ATRAC9 player with a decoder that fails after a valid frame. It checks that 100 retries and joined-superframe errors emit no partial audio, while natural stream tails and successful joined frames remain audible.
+
+`python3 runtime/tests/ngs_channels_test.py` checks the captured NFS mono pan matrix with its unused unity-gain row, fully muted mono voices, unused NaN padding, stereo crossfeed, mono destinations and bus chains, patch channel counts, mono master packing, slot reuse and invalid rack channel counts.
+
+`python3 runtime/tests/ngs_eq_bus_test.py` checks the captured engine EQ gains through real bus routing, including bypass, disabled bands, clearing stale filter history and unaffected ordinary mixers.
+
+`python3 runtime/tests/touch_scroll_test.py` drives real ImGui sliders with touch events: deferred taps, vertical/diagonal scroll safety, horizontal edits, fling interruption, cancellation, multi-touch and consistent momentum at 30/60/120 Hz.

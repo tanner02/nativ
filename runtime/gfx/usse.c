@@ -690,6 +690,7 @@ static uint32_t bank_read_raw(Ctx *cx, int bank, int num) {
 	case BK_SA: return cx->d->sa[(unsigned)num % 256].u;
 	case BK_FPI: return cx->t->i[(unsigned)num % 16].u;
 	case BK_IDX: return num == 1 ? cx->t->idx[0] : num == 2 ? cx->t->idx[1] : 0;
+	case BK_GLOBAL: return num == 16 ? cx->t->front_facing : 0;
 	default: return 0;   /* GLOBAL and anything else: reads as 0 */
 	}
 }
@@ -716,7 +717,7 @@ typedef struct { int kind; int bank; int base; } Addr;   /* kind: 0 normal bank,
 static Addr resolve_addr(Ctx *cx, const UOperand *o, int repeat_off) {
 	Addr a = {3, 0, 0};
 	int bank = o->bank;
-	if (bank == BK_NONE || bank == BK_GLOBAL) return a;
+	if (bank == BK_NONE || (bank == BK_GLOBAL && o->num != 16)) return a;
 	if (bank == BK_FPCONST) { a.kind = 1; a.base = o->num; return a; }
 	if (bank == BK_IMM) { a.kind = 2; a.base = o->num; return a; }
 	if (bank == BK_IDXD1 || bank == BK_IDXD2) {
@@ -1241,7 +1242,9 @@ static void exec_smp(Ctx *cx, const UOp *op) {
 	 * half per word spilled the sample over the two following registers (Unit 13's ambient pass
 	 * sampled its cube maps over the albedo it was about to multiply) */
 	UOperand d = op->dst; if (op->sub3 == 2) d.type = TY_F16;
-	for (int c = 0; c < 4; c++) if (op->mask & (1 << c)) write_f32(cx, &d, 0, c, out[c]);
+	int n = cx->d && unit < 16 ? (cx->d->tex_components >> (2 * unit)) & 3 : 0;
+	if (!n) n = 4;
+	for (int c = 0; c < n; c++) if (op->mask & (1 << c)) write_f32(cx, &d, 0, c, out[c]);
 }
 static void exec_ldst(Ctx *cx, const UOp *op) {
 	int elemsz = op->args[3], is_store = op->sub2;
@@ -1752,6 +1755,7 @@ static void literals_load(const UsseProgram *p, UsseDraw *d) {
 void usse_setup_registers(const UsseProgram *p, UsseDraw *d, uint32_t def_uniform_buf, const uint32_t ubuf[14]) {
 	uint32_t prog = p->addr;
 	memset(d->sa, 0, sizeof d->sa); memset(d->sa_unit, 0, sizeof d->sa_unit);
+	d->tex_components = 0;
 	for (int c = 0; c <= 14; c++) {
 		const int base_sa = p->cont_base[c], size_f32 = p->cont_size[c];   /* (decode_program's, from the header) */
 		if (base_sa < 0 || size_f32 <= 0) continue;

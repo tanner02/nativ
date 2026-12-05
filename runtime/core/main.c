@@ -28,6 +28,15 @@
 #include "gfx_coverage.h"
 #include "settings.h"
 #include <SDL3/SDL_filesystem.h>
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#endif
+#if TARGET_OS_IPHONE
+#include <SDL3/SDL_main.h>   /* iOS: SDL's own main starts the app and calls this one as SDL_main (argc and argv: none of ours) */
+void ios_audio_capture_prepare(void);
+int ios_prepare(void);       /* platform_ios.c: the bundle as the working folder, Documents for what the session writes */
+int ios_exit_note(void);       /* (the last of session.log on the screen, a build tried by hand: RECOMP_IOS_EXIT_NOTE) */
+#endif
 void window_run(void *(*fn)(void *), void *arg);
 
 uint8_t *recomp_mem;
@@ -589,8 +598,12 @@ void recomp_unimplemented(Cpu *c, uint32_t addr) {
  * host function it's in (fn_<guest address>) and the offset into it -- lldb's `disassemble -s` there, or the guest
  * function's code, finds the instruction -- the first time each place does it, with the frame and the thread. */
 #ifndef _WIN32
+#if TARGET_OS_IPHONE
+#include <dlfcn.h>   /* (iOS has dladdr and no execinfo: the NaN report names its places, and prints no stack) */
+#else
 #include <dlfcn.h>
 #include <execinfo.h>
+#endif
 #include <stdatomic.h>
 /* (where the compiler kept a helper out of line -- NANCHK, FZF, RSQRTS_F32 -- the recompiled function is a frame or two
  * further up: frame pointers are always kept on arm64 Apple and Linux) */
@@ -630,7 +643,11 @@ static uint32_t nan_report(const char *what, void *at, void *up1, void *up2, uin
 	/* RECOMP_NANTRAP_BT=n: the first n recompiled functions up the host stack too (the callers that handed the NaN in) */
 	static int bt = -1; if (bt < 0) { const char *e = getenv("RECOMP_NANTRAP_BT"); bt = e ? atoi(e) : 0; }
 	if (bt > 0 && n == 1) {
+#if TARGET_OS_IPHONE
+		void *frames[32]; int nf = 0, shown = 0; char line[512]; int len = 0;   /* (no execinfo on iOS: the place, no stack under it) */
+#else
 		void *frames[32]; int nf = backtrace(frames, 32), shown = 0; char line[512]; int len = 0;
+#endif
 		for (int f = 1; f < nf && shown < bt; f++) {
 			Dl_info fi; if (!dladdr(frames[f], &fi) || !fi.dli_sname || strncmp(fi.dli_sname, "fn_", 3)) continue;
 			len += snprintf(line + len, sizeof line - len, " <- %s+%#lx", fi.dli_sname, (unsigned long)((uint8_t *)frames[f] - (uint8_t *)fi.dli_saddr));
@@ -864,7 +881,24 @@ static void builtin_env(void) {
 #endif
 }
 int main(int argc, char **argv) {
+	/* RECOMP_BUILTIN_ARGS: a build for a platform that starts programs with no arguments (iOS: vitarecomp ipa). Fewer than
+	 * the two a run needs: these, in their place -- "<image.img> <module_start hex> [max import calls]" */
+	char *bargv[5]; int bargc = 1;   /* [0]: the program's own name, as a launch gives it */
+#ifdef RECOMP_BUILTIN_ARGS
+	if (argc < 3) {
+		static char args[] = RECOMP_BUILTIN_ARGS;
+		bargv[0] = argv[0];
+		for (char *tok = strtok(args, " \t"); tok && bargc < 5; tok = strtok(0, " \t")) bargv[bargc++] = tok;
+		argc = bargc; argv = bargv;
+	}
+#endif
+#if TARGET_OS_IPHONE
+	if (ios_prepare()) { fprintf(stderr, "can't find the app's own folders\n"); return 1; }
+#endif
 	builtin_env();
+#if TARGET_OS_IPHONE
+	ios_audio_capture_prepare();
+#endif
 #ifdef __linux__
 	/* RECOMP_DEBUGGABLE=1: let any process attach a debugger (Yama ptrace_scope 1 only allows the
 	 * parent): `gdb -p` / `eu-stack -p` thread dumps of a stalled run without root */
@@ -911,5 +945,8 @@ int main(int argc, char **argv) {
 	game_entry = strtoul(argv[2], 0, 16);
 	if (!guest_lookup(game_entry & ~1u)) { fprintf(stderr, "%#x is not a recompiled function\n", game_entry); return 1; }
 	window_run(game, 0);   /* window.c: on its own thread with a window, or right here headless */
+#if TARGET_OS_IPHONE
+	ios_exit_note();
+#endif
 	return 0;
 }

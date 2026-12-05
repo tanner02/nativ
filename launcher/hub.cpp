@@ -358,7 +358,12 @@ static void files_check(void) {
 	std::lock_guard<std::mutex> l(g_files.m); g_files.bad = bad; g_files.first = first;
 }
 static void files_check_start(void) { std::thread(files_check).detach(); }
-static Step step(const std::string &say, std::vector<std::string> argv = {}, int group = 0) { Step s; s.say = say; s.argv = std::move(argv); s.group = group; return s; }
+static Step step(const std::string &say, std::vector<std::string> argv = {}, int group = 0) {
+	Step s; s.say = say; s.argv = std::move(argv); s.group = group;
+	int jobs = atoi(g_prefs["build_jobs"].c_str());
+	if (jobs > 0) s.env.push_back("JOBS=" + std::to_string(jobs));
+	return s;
+}
 struct Task {
 	std::string name, game, kind;
 	std::vector<std::string> games;   /* the titles it works on: their cards show its step (game, or a search's chain's) */
@@ -672,6 +677,11 @@ static void start_play_now(const Game &g) {   /* (ATIV_LAUNCHER: the game's menu
 	Step r = step("Checking " + g.name + "'s build is up to date", vitarecomp({"ready", g.id}));
 	Step s = step("Running " + g.name, vitarecomp({"run", g.id})); s.env.push_back("ATIV_LAUNCHER=1");
 	task_start("Playing " + g.name, "play", g.id, {r, s});
+}
+static void start_ipa(const Game &g) {   /* iPhone and iPad (vitarecomp ipa, docs/developers.md): its build brought up to date first, as Play does */
+	Step r = step("Checking " + g.name + "'s build is up to date", vitarecomp({"ready", g.id}));
+	Step s = step("Making " + g.name + " an iPhone and iPad app", vitarecomp({"ipa", g.id}));
+	task_start("Making " + g.name + " an iPhone and iPad app", "ipa", g.id, {r, s});
 }
 
 /* ---- a controller's L1 / R1 (or Ctrl+Tab, Ctrl+Shift+Tab) step a row of tabs: -1, +1, or 0 -- not while a control is held */
@@ -1259,6 +1269,12 @@ static void library_page(void) {
 		ImGui::SetNextItemWidth(-FLT_MIN);
 		if (ImGui::SliderInt("##uiscale", &pct, 70, 150, "%d%%")) {}
 		if (ImGui::IsItemDeactivatedAfterEdit()) { pct = (pct + 2) / 5 * 5; char b[16]; snprintf(b, sizeof b, "%.2f", pct / 100.0); prefs_set("ui_scale", b); apply_ui_scale(); }
+	}
+	ui::row("Build jobs", "How many C files compile at once when building a game or iOS app. Auto picks a safe count for your RAM; higher values can be faster but use more memory.");
+	{	int maxj = (int)std::thread::hardware_concurrency(); if (maxj < 1) maxj = 1;
+		int j = atoi(g_prefs["build_jobs"].c_str()); if (j < 0) j = 0; if (j > maxj) j = maxj;
+		ImGui::SetNextItemWidth(-FLT_MIN);
+		if (ImGui::SliderInt("##buildjobs", &j, 0, maxj, j == 0 ? "Auto" : "%d")) prefs_set("build_jobs", j ? std::to_string(j) : "");
 	}
 }
 /* Controls > Controller buttons: what the shared set has changed from the defaults (padbind.h), and a reset. Changing a button
@@ -2017,6 +2033,10 @@ static void game_card(const Game &g, float w, float name_h) {
 		ImGui::BeginDisabled(busy || !g.imported);
 		if (ImGui::MenuItem(g.built ? "Rebuild" : "Build")) start_build(g);
 		ImGui::EndDisabled();
+		ImGui::BeginDisabled(busy || !g.imported);
+		if (ImGui::MenuItem("Build for iPhone / iPad…")) start_ipa(g);   /* (an iOS app: the .ipa a sideloader or Xcode installs) */
+		ImGui::EndDisabled();
+		if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Makes the game an app for iPhone and iPad, native and with no emulator:\nrecomp/ios/<game>.ipa, for a sideloader (AltStore, SideStore, Sideloadly) or Xcode to sign\nand install. Needs Xcode and its iOS toolchain, made once by\nruntime/platform/ios/setup-toolchain.sh (docs/developers.md). Supports paired controllers and on-screen controls.");
 		ImGui::BeginDisabled(!g.imported);
 		if (ImGui::MenuItem("Game settings…")) { make_dir(g_dump + "/decrypted/" + g.id + "/recomp"); g_game_settings = g.id; }
 		ImGui::EndDisabled();
@@ -2322,13 +2342,14 @@ static int task_cli(const std::string &t) {   /* ATIV_TASK */
 	size_t c = t.find(':'); std::string kind = t.substr(0, c), arg = c == std::string::npos ? "" : t.substr(c + 1);
 	library_scan();
 	const Game *g = nullptr; for (const Game &x : g_games) if (x.id == arg) g = &x;
-	if ((kind == "play" || kind == "build") && !g) { fprintf(stderr, "ATIV_TASK: no game %s in the library\n", arg.c_str()); return 2; }
+	if ((kind == "play" || kind == "build" || kind == "ipa") && !g) { fprintf(stderr, "ATIV_TASK: no game %s in the library\n", arg.c_str()); return 2; }
 	if (kind == "play") start_play(*g);
 	else if (kind == "build") start_build(*g);
+	else if (kind == "ipa") start_ipa(*g);
 	else if (kind == "scan") task_start("Searching a folder", "scan", "", {step("Searching", vitarecomp({"scan", arg, "--out", scan_file()}))});
 	else if (kind == "licences") task_start("Importing licences", "licences", "", {step("", vitarecomp({"licenses", "import", arg}))});
 	else if (kind == "firmware") task_start("Installing the firmware", "firmware", "", {step("Decrypting the system update", vitarecomp({"firmware", arg})), step("Installed")});
-	else { fprintf(stderr, "ATIV_TASK: play|build|scan|licences|firmware\n"); return 2; }
+	else { fprintf(stderr, "ATIV_TASK: play|build|ipa|scan|licences|firmware\n"); return 2; }
 	const char *cancel = getenv("ATIV_TASK_CANCEL");
 	Uint64 t0 = SDL_GetTicks();
 	while (g_task.running) {
@@ -2503,6 +2524,7 @@ int main(int argc, char **argv) {
 			library_scan();
 			if (g_task.kind == "scan" && g_task.ok) scan_load(scan_file());
 			if (g_task.kind == "report" && g_task.ok) open_folder(g_dump + "/reports");
+			if (g_task.kind == "ipa" && g_task.ok) open_folder(g_dump + "/decrypted/" + g_task.game + "/recomp/ios");   /* (the .ipa, shown where it is: a sideloader takes it from there) */
 			if (g_task.kind == "library" && g_task.ok && g_prefs["portable_pending"] == "1") {   /* (Make this install portable: the marker, now the library is here) */
 				if (FILE *o = fopen((g_root + "/portable.txt").c_str(), "w")) { fputs("Project Nativ keeps its library and settings in this folder (library, settings).\n", o); fclose(o); }
 				prefs_set("portable_pending", ""); set_env("ATIV_PREFS", pref_dir()); set_env("RECOMP_SETTINGS_SHARED", pref_dir() + "settings.ini");

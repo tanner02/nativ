@@ -27,6 +27,12 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#if TARGET_OS_IPHONE
+#include <pthread/qos.h>   /* (thread_main: a guest thread's priority as the iPhone's quality of service) */
+#endif
+#endif
 #include "hle.h"
 #include "platform.h"
 
@@ -519,6 +525,19 @@ static void *thread_main(void *p) {
 		pthread_setname_np(nm);
 #else
 		pthread_setname_np(pthread_self(), nm);
+#endif
+#if TARGET_OS_IPHONE
+		/* iOS: the thread's own priority, as the iPhone's classes. The scheduler below times guest threads against each other
+		 * on the cores each may use; on a desktop the host then runs each at the host's own pace, which was fast enough for
+		 * every thread (a Mac's cores, a scheduler that favours a thread that sleeps and wakes on time). An iPhone's six
+		 * cores are shared with everything else the game started -- LBP Vita's ten job workers and its render thread beside
+		 * its FMOD mixer, NGS output and stream threads (priority 64..70, 256-sample buffers every 5 ms) -- and an ordinary
+		 * thread there waits its turn behind any of them: its music dragged, stretched and dropped (2026-12-02). A thread the
+		 * game made high (64..100: audio, display, the game's own host thread) is user-interactive / user-initiated here, as
+		 * an iPhone app's audio and render threads are; the workers stay as they are, below them */
+		{	qos_class_t cls = t->init_prio <= 64 ? QOS_CLASS_USER_INTERACTIVE : t->init_prio <= 100 ? QOS_CLASS_USER_INITIATED : QOS_CLASS_UNSPECIFIED;
+			if (cls != QOS_CLASS_UNSPECIFIED) pthread_set_qos_class_self_np(cls, 0);
+		}
 #endif
 		if (waitstats_on()) waitstats_name(t->name);
 	}

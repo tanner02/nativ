@@ -16,6 +16,11 @@ macOS with an install's toolchain (runtime/platform/macos/setup-toolchain.sh: SD
 ATIV_MAC_TOOLCHAIN, default <root>/toolchain when there is one): the libraries from there, Apple's clang and SDK from the Command
 Line Tools, libSDL3.0.dylib copied beside the binary; objects in obj_mt*/. Without one: Homebrew's, through pkg-config, as before.
 
+TARGET=ios (on a Mac with Xcode): cross-compiled for iPhone and iPad, arm64, with Apple's clang and the iPhoneOS SDK, and
+the iOS toolchain's static libraries (runtime/platform/ios/setup-toolchain.sh; ATIV_IOS_TOOLCHAIN, default <root>/toolchain
+when there is one, else ~/toolchains/ativ-ios): SDL3 with the frameworks it needs, SPIRV-Cross, FFmpeg. One executable, signed
+into an app by `vitarecomp ipa`; objects in obj_ios/. A cross build is generic.
+
 RECOMP_CPU=native (the default; a cross build is always generic) | generic | <a processor name>: what the code is compiled
 for; objects per processor in obj_<name>/ (obj_apple-m4, obj_win_znver5). RECOMP_CFLAGS: more code generation flags.
 """
@@ -144,6 +149,8 @@ def main(argv):
     BASE = os.path.abspath(argv[0]); OUT = os.path.abspath(argv[1])
     mods = argv[2:] or (ENV.get("RECOMP_MODULE_BASES") or "").split()
     WIN = HOSTED_WINDOWS or ENV.get("TARGET") == "windows"
+    IOS = ENV.get("TARGET") == "ios"
+    IOS_TAG = ""   # (the iOS branch sets it: the object folder's suffix for a build that isn't the device's own)
     PROFILE, VERIFY = ENV.get("PROFILE"), ENV.get("VERIFY")
     # RECOMP_CPU: the processor the code is compiled for. native (the default when a machine builds for itself): its own,
     # every instruction it has. Each player compiles their own copy, so nothing has to run anywhere else; on x86-64 the
@@ -153,17 +160,17 @@ def main(argv):
     # RECOMP_CFLAGS: more code generation flags (experiments: -O3, -flto=thin). Each set keeps its own objects.
     # The objects are kept per processor, by the name the compiler resolves native to (apple-m4, znver5): an install moved
     # to another machine rebuilds rather than running instructions its processor may not have.
-    cross = WIN and not HOSTED_WINDOWS
+    cross = (WIN and not HOSTED_WINDOWS) or IOS
     cpu = "generic" if cross else (ENV.get("RECOMP_CPU") or "native")
     machine = platform.machine().lower()
     CPUFLAGS = [] if cpu == "generic" else [("-mcpu=" if machine in ("arm64", "aarch64") else "-march=") + cpu]
     extra = (ENV.get("RECOMP_CFLAGS") or "").split()
     FLAGS = ["-O2", "-ffp-contract=off"] + CPUFLAGS + extra + ["-w"] + INCLUDES
-    PLATFORM = [part("platform_posix")]
+    PLATFORM = [part("platform_posix")] + ([part("platform_ios")] if IOS else [])   # (iOS: how a launched app finds itself)
     exe = ".exe" if HOSTED_WINDOWS else ""
     CC, CXX = ENV.get("CC"), ENV.get("CXX")
-    LT = None if WIN or DARWIN else (ENV.get("ATIV_LINUX_TOOLCHAIN") or next((d for d in (os.path.join(ROOT, "toolchain"),) if os.path.isfile(os.path.join(d, "bin", "cc"))), None))
-    MT = (ENV.get("ATIV_MAC_TOOLCHAIN") or next((d for d in (os.path.join(ROOT, "toolchain"),) if os.path.isfile(os.path.join(d, "SDL3", "lib", "libSDL3.0.dylib"))), None)) if DARWIN and not WIN else None
+    LT = None if WIN or DARWIN or IOS else (ENV.get("ATIV_LINUX_TOOLCHAIN") or next((d for d in (os.path.join(ROOT, "toolchain"),) if os.path.isfile(os.path.join(d, "bin", "cc"))), None))
+    MT = (ENV.get("ATIV_MAC_TOOLCHAIN") or next((d for d in (os.path.join(ROOT, "toolchain"),) if os.path.isfile(os.path.join(d, "SDL3", "lib", "libSDL3.0.dylib"))), None)) if DARWIN and not WIN and not IOS else None
     if WIN:
         # (an install's own, beside the tools -- <root>/toolchain -- else the developer's)
         WT = ENV.get("ATIV_WIN_TOOLCHAIN") or next((d for d in (os.path.join(ROOT, "toolchain"),) if os.path.isdir(d)), os.path.join(os.path.expanduser("~"), "toolchains", "ativ-win"))
@@ -179,6 +186,30 @@ def main(argv):
         OUT = OUT.removesuffix(".exe") + ".exe"
         sdl_cflags = ["-I" + os.path.join(SDLW, "include")]
         sdl_libs = [os.path.join(SDLW, "lib", "libSDL3.dll.a")]   # (the import library by path: links under -static too)
+    elif IOS:
+        # (an install's own, beside the tools -- <root>/toolchain -- else the developer's)
+        IT = ENV.get("ATIV_IOS_TOOLCHAIN") or next((d for d in (os.path.join(ROOT, "toolchain"),) if os.path.isfile(os.path.join(d, "SDL3", "lib", "libSDL3.a"))), os.path.join(os.path.expanduser("~"), "toolchains", "ativ-ios"))
+        if not os.path.isfile(os.path.join(IT, "SDL3", "lib", "libSDL3.a")): die(f"no iOS toolchain at {IT}: run runtime/platform/ios/setup-toolchain.sh")
+        if VERIFY or PROFILE: die("VERIFY/PROFILE builds: macOS and Linux only")
+        if not DARWIN: die("TARGET=ios builds on a Mac: Apple's clang and Xcode's iOS SDK")
+        # the toolchain's stamp (its min file): the minimum iOS, the processor and the SDK it was built for -- on every
+        # compile and link line (the Simulator's is built for x86_64 and iphonesimulator)
+        try: MIN, ARCH, SDKNAME = (open(os.path.join(IT, "min")).read().split() + ["arm64", "iphoneos"])[:3]
+        except (OSError, ValueError): MIN = ""
+        if not MIN: die(f"no stamp in {IT}/min: the toolchain was not built by setup-toolchain.sh")
+        sdk = out_of(["xcrun", "--sdk", SDKNAME, "--show-sdk-path"])
+        if not sdk or not os.path.isdir(sdk[0]): die(f"no {SDKNAME} SDK: Xcode with its iOS platform is needed")
+        TARGET = ["-target", f"{ARCH}-apple-ios{MIN}" + ("-simulator" if SDKNAME == "iphonesimulator" else ""), "-isysroot", sdk[0]]
+        # objects of their own for a build that isn't the device's: a Simulator build's must not be linked into a device's
+        IOS_TAG = "" if (ARCH, SDKNAME) == ("arm64", "iphoneos") else "_" + ARCH + ("_sim" if SDKNAME == "iphonesimulator" else "_" + SDKNAME)
+        CC = CC or "clang"; CXX = CXX or "clang++"   # (Apple's: the SDK's and this target's)
+        sdl_cflags = ["-I" + os.path.join(IT, "SDL3", "include")]
+        # SDL as the toolchain built it, static, with the system frameworks it needs: its own pkg-config file says them
+        # (Libs.private: read with --static; the .pc in the toolchain, not whatever the machine has installed)
+        pc = dict(ENV, PKG_CONFIG_PATH=os.path.join(IT, "SDL3", "lib", "pkgconfig"))
+        try: sdl_libs = subprocess.run(["pkg-config", "--static", "--libs", "sdl3"], capture_output=True, text=True, env=pc).stdout.split()
+        except OSError: sdl_libs = []
+        if not sdl_libs: die(f"no SDL3 in {IT}: its pkg-config file is missing")
     elif LT:
         if not os.path.isfile(os.path.join(LT, "bin", "cc")): die(f"no Linux toolchain at {LT}: run runtime/platform/linux/setup-toolchain.sh")
         if VERIFY or PROFILE: die("VERIFY/PROFILE builds: the machine's own compiler (no ATIV_LINUX_TOOLCHAIN)")
@@ -197,9 +228,10 @@ def main(argv):
     # (Uncharted's game_part6.c: clang 15 s / 1.1 GB, gcc 70+ s / 2.3 GB)
     CC = CC or ("clang" if shutil.which("clang") else "cc")
     CXX = CXX or ("clang++" if shutil.which("clang++") else "c++")
+    if IOS: FLAGS += TARGET
     tag = "" if not CPUFLAGS else "_" + (resolved_cpu(CC, CPUFLAGS[0]) if cpu == "native" else cpu)
     if extra: tag += "_" + hashlib.sha1(" ".join(extra).encode()).hexdigest()[:8]
-    OBJ = os.path.join(os.path.dirname(BASE), "obj" + ("_prof" if PROFILE else "") + ("_verify" if VERIFY else "") + ("_win" if WIN else "") + ("_lt" if LT else "") + ("_mt" if MT else "") + tag)
+    OBJ = os.path.join(os.path.dirname(BASE), "obj" + ("_prof" if PROFILE else "") + ("_verify" if VERIFY else "") + ("_win" if WIN else "") + ("_ios" + IOS_TAG if IOS else "") + ("_lt" if LT else "") + ("_mt" if MT else "") + tag)
     os.makedirs(OBJ, exist_ok=True)
     # PROFILE=1: compile the guest code with its per-instruction hook (the host's profiler); objects in obj_prof/
     if PROFILE: FLAGS.append("-DRECOMP_TRACE")
@@ -246,6 +278,7 @@ def main(argv):
     IMGUI = os.path.join(ROOT, "third_party", "imgui"); IMGUIOBJ = os.path.join(OBJ, "imgui"); os.makedirs(IMGUIOBJ, exist_ok=True)
     CXXFLAGS = ["-O2", "-std=c++17", "-w", "-I", IMGUI, "-I", os.path.join(IMGUI, "backends")] + INCLUDES + sdl_cflags
     if WIN: CXXFLAGS += ["-D_FILE_OFFSET_BITS=64", "-include", os.path.join(RT, "platform", "win32_compat.h")]
+    if IOS: CXXFLAGS += TARGET
     imgui_srcs = [os.path.join(IMGUI, f) for f in ("imgui.cpp", "imgui_draw.cpp", "imgui_tables.cpp", "imgui_widgets.cpp", os.path.join("backends", "imgui_impl_sdl3.cpp"), os.path.join("backends", "imgui_impl_sdlgpu3.cpp"))] + [os.path.join(RT, "ui", "overlay.cpp")]
     # the touch card's input icons (third_party/kenney-prompts/prompts.png) as bytes overlay.cpp includes: a game's binary
     # carries them, wherever it runs from
@@ -258,7 +291,7 @@ def main(argv):
     CXXFLAGS += ["-I", IMGUIOBJ]
     for s in imgui_srcs:
         o = os.path.join(IMGUIOBJ, os.path.splitext(os.path.basename(s))[0] + ".o")
-        rec = made_from([s, os.path.join(RT, "ui", "overlay.h")] + ([PROMPTS_H] if s.endswith("overlay.cpp") else []))
+        rec = made_from([s, os.path.join(RT, "ui", "overlay.h")] + ([PROMPTS_H, os.path.join(RT, "ui", "vpad_draw.h"), os.path.join(RT, "ui", "vpad_layout.h"), os.path.join(RT, "ui", "touch_scroll.h")] if s.endswith("overlay.cpp") else []))
         if not object_current(o, rec):
             work.append(([CXX, "-c"] + CXXFLAGS + [s, "-o", f"{o}.{os.getpid()}"], s, o, CXX, True, rec))
 
@@ -293,8 +326,8 @@ def main(argv):
     # spirv-cross (SPIRV-Cross's C API): only needed where SDL_GPU doesn't consume SPIR-V directly,
     # i.e. on Metal (Mac); Vulkan (Linux/Windows) takes our SPIR-V as-is, no translation at runtime.
     SPIRV_CROSS = []
-    SC = os.path.join(MT, "spirv-cross") if MT else None
-    if MT and os.path.isfile(os.path.join(SC, "lib", "libspirv-cross-c.a")):   # (the toolchain's static libraries, Homebrew's release)
+    SC = (os.path.join(IT, "spirv-cross") if IOS else None) or (os.path.join(MT, "spirv-cross") if MT else None)   # (iOS too: Metal there, the same MSL)
+    if SC and os.path.isfile(os.path.join(SC, "lib", "libspirv-cross-c.a")):   # (the toolchains' static libraries, Homebrew's release)
         SPIRV_CROSS = ["-I" + os.path.join(SC, "include")] + [l for l in (os.path.join(SC, "lib", "libspirv-cross-" + n + ".a") for n in ("c", "msl", "glsl", "hlsl", "reflect", "cpp", "core", "util")) if os.path.isfile(l)] + ["-lc++"]
         FLAGS.append("-DRECOMP_SPIRV_CROSS")
         SPIRV_CROSS += [os.path.join(RT, "gfx", "mtl_archive.m"), "-framework", "Metal", "-framework", "Foundation"]
@@ -321,20 +354,25 @@ def main(argv):
         if os.path.isfile(os.path.join(LT, "ffmpeg", "lib", "libavcodec.a")): AVCODEC = ["-DRECOMP_AVCODEC", "-I" + os.path.join(LT, "ffmpeg", "include"), os.path.join(LT, "ffmpeg", "lib", "libavcodec.a"), os.path.join(LT, "ffmpeg", "lib", "libavutil.a")]
     elif MT:   # the Mac toolchain's static FFmpeg (H.264, AAC, MP3)
         if os.path.isfile(os.path.join(MT, "ffmpeg", "lib", "libavcodec.a")): AVCODEC = ["-DRECOMP_AVCODEC", "-I" + os.path.join(MT, "ffmpeg", "include"), os.path.join(MT, "ffmpeg", "lib", "libavcodec.a"), os.path.join(MT, "ffmpeg", "lib", "libavutil.a")]
+    elif IOS:   # the iOS toolchain's (the same decoders, built for the device)
+        if os.path.isfile(os.path.join(IT, "ffmpeg", "lib", "libavcodec.a")): AVCODEC = ["-DRECOMP_AVCODEC", "-I" + os.path.join(IT, "ffmpeg", "include"), os.path.join(IT, "ffmpeg", "lib", "libavcodec.a"), os.path.join(IT, "ffmpeg", "lib", "libavutil.a")]
     elif not WIN and pkg_exists("libavcodec", "libavutil"):
         AVCODEC = ["-DRECOMP_AVCODEC"] + out_of(["pkg-config", "--cflags", "--libs", "libavcodec", "libavutil"])
     elif WIN and os.path.isfile(os.path.join(WT, "ffmpeg", "lib", "libavcodec.a")):   # Windows: the toolchain's static FFmpeg (H.264, AAC, MP3) (runtime/platform/win/setup-toolchain.sh)
         AVCODEC = ["-DRECOMP_AVCODEC", "-I" + os.path.join(WT, "ffmpeg", "include"), os.path.join(WT, "ffmpeg", "lib", "libavcodec.a"), os.path.join(WT, "ffmpeg", "lib", "libavutil.a"), "-lole32", "-luser32", "-lbcrypt"]
     # libcurl: SceHttp (http.c) -- a game's HTTPS to its own (or a community) server; without it the HTTP calls stay stubs
-    CURL = ["-DRECOMP_CURL"] + out_of(["pkg-config", "--cflags", "--libs", "libcurl"]) if not WIN and not LT and not MT and pkg_exists("libcurl") else []   # (none in the Linux install's toolchain: stubs, as on Windows)
+    CURL = ["-DRECOMP_CURL"] + out_of(["pkg-config", "--cflags", "--libs", "libcurl"]) if not WIN and not LT and not MT and not IOS and pkg_exists("libcurl") else []   # (none in the Linux install's toolchain: stubs, as on Windows; iOS: no libcurl in its SDK, the same)
     if MT: CURL = ["-DRECOMP_CURL", "-lcurl"]   # (macOS's own libcurl, its headers in the SDK)
     LIBS = ["-lm", "-lpthread", os.path.join(LT, "zlib", "lib", "libz.a") if LT else "-lz", "-ldl"]
     if WIN: LIBS = ["-L" + os.path.join(WT, "zlib", "lib"), "-lz", "-lpthread", "-lwinmm", "-lws2_32", "-static", "-Wl,--error-limit=0"]   # (ws2_32: net.c's sockets)   # Windows: libc++, libunwind and winpthreads linked in -- only SDL3.dll ships beside the .exe
     # the game's RUN_ENV as the binary's defaults (vitarecomp build exports it; runtime/core/main.c builtin_env): no quotes or backslashes in it
     ENVDEF = [f'-DRECOMP_BUILTIN_ENV="{ENV["RECOMP_RUN_ENV"]}"'] if ENV.get("RECOMP_RUN_ENV") else []
-    # the window's icon (window.c): the repository's assets/brand PNG, macOS's drawn on its own inset grid
+    # RECOMP_BUILTIN_ARGS: the arguments of a run, built in the same way (vitarecomp ipa: iOS starts a program with none
+    # of its own, no arguments and no environment -- main.c plays these when it is given fewer than the two it needs)
+    if ENV.get("RECOMP_BUILTIN_ARGS"): ENVDEF.append(f'-DRECOMP_BUILTIN_ARGS="{ENV["RECOMP_BUILTIN_ARGS"]}"')
+    # the window's icon (window.c): the repository's assets/brand PNG, macOS's drawn on its own inset grid (iOS: none -- the app's icon is its bundle's)
     icon = os.path.join(ROOT, "assets", "brand", "png", "icon-" + ("macos-512" if DARWIN else "256") + ".png")
-    if not WIN and os.path.isfile(icon): ENVDEF.append(f'-DRECOMP_ICON="{icon}"')
+    if not WIN and not IOS and os.path.isfile(icon): ENVDEF.append(f'-DRECOMP_ICON="{icon}"')
     # the guest addresses the game's hooks use for this build of it (vitarecomp: the pack's GAME_ADDRS; hooks.c game_addr)
     if ENV.get("RECOMP_GAME_ADDRS"): ENVDEF.append(f'-DRECOMP_GAME_ADDRS="{ENV["RECOMP_GAME_ADDRS"]}"')
     host = [part(f) for f in (

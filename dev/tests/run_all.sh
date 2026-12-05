@@ -33,6 +33,16 @@ step "audio decoder (audiodec_test.c)" unit audiodec_test ${AVC[@]+"${AVC[@]}"} 
 step "controller button bindings (padbind_test.c)" unit padbind_test ../core/settings.c -lpthread
 step "message and text-input dialogs (commondlg_test.c)" unit commondlg_test -I stub -lpthread
 step "NGS voice rules (ngs_rules_test.c)" unit ngs_rules_test
+# Runtime regressions added with the iOS port; these use synthetic data, not game files.
+for test in audio_capture audio_pacing audio_queue gfx_capture_path gfx_capture_timing gpu_depth_transfer gxm_transfer ngs_channels ngs_decode_error ngs_eq_bus ngs_lifetime usse_face_flag usse_sample_width; do
+    step "$test" $PY "runtime/tests/${test}_test.py"
+done
+# The touch test drives real ImGui controls and needs SDL3's event headers.
+if pkg-config --exists sdl3 2>/dev/null; then
+    step "touch scrolling and slider intent" $PY runtime/tests/touch_scroll_test.py
+else
+    echo "touch scrolling: skipped (SDL3 development headers not installed)"
+fi
 step "the microphone (audioin_test.c)" unit audioin_test
 step "the network offline (net_offline_test.c)" unit net_offline_test -lpthread
 step "PSN comparisons and offline state (np_test.c)" unit np_test -lpthread

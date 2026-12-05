@@ -37,11 +37,43 @@ Each stage writes into the game's folder in your library (`dump/decrypted/<title
 | `test <title>` | Runs it headless to a set frame and saves a picture. |
 | `check <titles>` | The regression gate: tests each game and compares the picture with its reference. |
 | `capture <title> <frame>` | Records a frame's graphics for replaying. |
+| `ipa <title>` | The game as an iOS app for iPhone and iPad: `recomp/ios/<game>.ipa`, for a sideloader to sign and install. On a Mac with Xcode. |
 | `dist <folder>` | Writes an install containing only what ships. |
 
 `build` takes a variant: `verify` (the in-place checker) or `profile` (the profiler). `RECOMP_BIN=<name>` builds a
 second program beside the play one (`game_<name>`, tested in `test_<name>/`), so experiments never touch the binary
 you play.
+
+### iPhone and iPad
+
+A recompiled game is native code already, so it needs no emulator and no JIT on iOS either: the same C is compiled for
+arm64 and linked with the same runtime, SDL and SDL_GPU drawing through Metal. Run
+`runtime/platform/ios/setup-toolchain.sh` once (it needs Xcode with its iOS platform and CMake), then
+`./vitarecomp ipa <title>` after `recompile`. The launcher's card menu has it too: Build for iPhone / iPad, which makes
+the `.ipa` and shows it in the folder. The build is `TARGET=ios` (`runtime/build.py`: objects in `obj_ios/`),
+and `pipeline/ipa.py` makes the bundle: the program, the image, the modules' images, the shader recipes and a copy of
+the game, `fs/app0`.
+
+iOS starts an app with no arguments and no environment, and its bundle is read-only. So `vitarecomp ipa` builds what
+`vitarecomp run` would pass into the program (`RECOMP_BUILTIN_ARGS`, `RECOMP_BUILTIN_ENV`), and at start
+`runtime/platform/platform_ios.c` makes the bundle the working folder, points `fs/app0.link` in the app's Documents
+back at the bundle's copy, and appends the session's output to `Documents/session.log`. Without a paired controller,
+on-screen sticks, a D-pad, shoulder buttons and face buttons provide gamepad input. Front-screen touches also reach
+the game. The MENU button opens the paused settings overlay; touch scrolling supports momentum and distinguishes
+vertical swipes from taps and horizontal slider edits. Motion uses SDL's device sensors when available.
+
+The `.ipa` is signed ad hoc, with `com.apple.developer.kernel.increased-memory-limit` asked for: a Vita's memory is over
+an iPhone's usual limit, and whether the sideloader keeps that entitlement decides whether a heavy game runs or is killed.
+AltStore, SideStore, Sideloadly and Xcode each re-sign and install it their own way.
+
+To try a build on the Mac, the Simulator takes one: `ATIV_IOS_TOOLCHAIN=~/toolchains/ativ-ios-sim ATIV_IOS_SDK=iphonesimulator
+ATIV_IOS_ARCH=x86_64 runtime/platform/ios/setup-toolchain.sh` builds the toolchain for it, and `pipeline/ipa.py --simulator`
+signs with no entitlement (an ad hoc signature carrying one is refused there). A Simulator has no memory limit worth the
+name and a Mac's GPU, so it shows whether a game starts and draws, not whether a device keeps it running.
+
+For your own iPhone or iPad, `ATIV_IOS_TEAM=<team ID> ./vitarecomp ipa <title>` has Xcode sign the app for that team
+instead (Xcode signed into its Apple ID: the certificate, the provisioning profile it makes for the app), and
+`ATIV_IOS_DEVICE=<name or identifier>` installs it after, through `xcrun devicectl` (a paired device, on the same network).
 
 ## Packs, versions and updates
 

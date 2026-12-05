@@ -40,6 +40,10 @@
                                             that guest function's entry, e.g. Unit 13's fov setting;
                                             IHOOKS= the same after one instruction: --insn-hooks)
   vitarecomp build     <title> [verify|profile]   the native host with the game linked in
+  vitarecomp ipa       <title>              the game as an iOS app for iPhone and iPad, native and with no JIT (TARGET=ios:
+                                            runtime/platform/ios/setup-toolchain.sh once), recomp/ios/<game>.ipa: signed
+                                            ad hoc, for a sideloader (AltStore, SideStore, Sideloadly, Xcode) to sign and
+                                            install; its fs/app0 copied into the app, whole
   vitarecomp run       <title> [host args]  play it (window, keyboard/gamepad)
   vitarecomp ready     <title>              its build brought up to date with these tools before it plays (the
                                             launcher's Play): code regenerated when recompiler/ or its pack.toml
@@ -728,6 +732,46 @@ def cmd_build(g, mode):
         with open(os.path.join(g.OUT, ".built_version"), "w", newline="\n") as f: f.write(tools_version() + "\n")
 
 
+def cmd_ipa(g):
+    # the game as an iOS app (iPhone, iPad), played natively with no emulator and no JIT: built for the device (runtime/build.py
+    # TARGET=ios) and made an .ipa by pipeline/ipa.py. iOS starts an app with no arguments and no environment, so what `vitarecomp
+    # run` gives a session is built into the program instead: the arguments (RECOMP_BUILTIN_ARGS: the image in the bundle, its entry,
+    # the import budget) and the settings -- RUN_ENV's, and the ones run fixes: the modules, as the bundle holds them (RECOMP_MODULES;
+    # relative to it, as the working folder is the bundle there: platform_ios.c), the title id, the shader recipes. The window's
+    # name is the app's, the icon the bundle's, and no hitch log: the bundle is read-only.
+    if not sys.platform == "darwin": die("vitarecomp ipa: on a Mac (Apple's clang, Xcode's iOS SDK)")
+    words = g.RUN_ENV.split() + (ENV.get("BUILD_EXTRA_ENV") or "").split()
+    if g.MODS: words.append("RECOMP_MODULES=" + ",".join(m + ".img" for m in g.MODS))
+    words += ["RECOMP_TITLE=" + g.TITLE_ID, "RECOMP_LOG=" + (ENV.get("RECOMP_LOG") or "0")]
+    shipped = os.path.join(PACKS, g.PACK, "shaders.txt")
+    if os.path.isfile(shipped): words.append("RECOMP_SHADER_RECIPES_SHIPPED=shaders.txt")
+    if not os.path.isfile(os.path.join(g.OUT, g.BASE + ".img")): die(f"{g.T}: no image of it yet (vitarecomp recompile {g.T} first)")
+    # built as `vitarecomp build` builds, into <game>_ios: the profile (pgo) too, where one was recorded
+    pgo = os.path.join(g.OUT, "pgo.profdata")
+    pgo_flags = f"-fprofile-instr-use={pgo}" if os.path.isfile(pgo) and not ENV.get("RECOMP_NO_PGO") and "-fprofile-instr-generate" not in (ENV.get("RECOMP_CFLAGS") or "") else ""
+    if pgo_flags: say(f"{g.T}: built with its profile ({os.path.basename(pgo)})")
+    srcs = sorted(glob.glob(os.path.join(glob.escape(os.path.join(PACKS, g.PACK)), "*.c")))
+    e = env_with({"TARGET": "ios", "RECOMP_RUN_ENV": " ".join(words), "RECOMP_GAME_ADDRS": g.GAME_ADDRS, "RECOMP_PACK_SOURCES": os.pathsep.join(srcs),
+                  # as `vitarecomp run` starts it: <image.img> <module_start hex> <import calls>
+                  "RECOMP_BUILTIN_ARGS": f"{g.BASE}.img {g.entry()} 100000000000"},
+                 {"RECOMP_CFLAGS": " ".join(x for x in (ENV.get("RECOMP_CFLAGS") or "", pgo_flags) if x)} if pgo_flags else {})
+    base, exe = os.path.join(g.OUT, g.BASE), g.BASE + "_ios"
+    run([PY, os.path.join(RUNTIME, "build.py"), base, os.path.join(g.OUT, exe)] + [os.path.join(g.OUT, "mod_" + m) for m in g.MODS], env=e)
+    out = os.path.join(g.OUT, "ios"); os.makedirs(out, exist_ok=True)
+    say(f"{g.T}: the app -- fs/app0 is copied into it, whole")
+    # the app's build number: the game's version where the pack's name for it is a plain number (CFBundleVersion's letters), else 1
+    version = g.VERSION if g.VERSION and re.fullmatch(r"[0-9.]+", g.VERSION) else "1"
+    # ATIV_IOS_SIMULATOR=1 with the Simulator's toolchain (ATIV_IOS_TOOLCHAIN pointing at it): an app to launch on the Mac, signed
+    # with no entitlement (docs/developers.md, iPhone and iPad)
+    sim = ["--simulator"] if ENV.get("ATIV_IOS_SIMULATOR") else []
+    # ATIV_IOS_TEAM=<a team's ID>: signed by Xcode for that team, as a developer's own build (Xcode signed into it), for the
+    # developer's own device; ATIV_IOS_DEVICE=<name or identifier> (`xcrun devicectl list devices`): installed there after
+    sign = (["--team", ENV["ATIV_IOS_TEAM"]] if ENV.get("ATIV_IOS_TEAM") else []) + (["--device", ENV["ATIV_IOS_DEVICE"]] if ENV.get("ATIV_IOS_DEVICE") else [])
+    if sign: say(f"{g.T}: signed for team {ENV['ATIV_IOS_TEAM']}" + (f" and installed on {ENV['ATIV_IOS_DEVICE']}" if ENV.get("ATIV_IOS_DEVICE") else ""))
+    run([PY, os.path.join(R, "ipa.py"), exe, g.OUT, g.BASE] + g.MODS + ["--name", g.NAME or g.T, "--title", g.TITLE_ID, "--out", out]
+        + (["--recipes", shipped] if os.path.isfile(shipped) else []) + ["--version", version] + sim + sign)
+
+
 def llvm_profdata():
     """the profile merger that goes with this platform's clang, or None"""
     if sys.platform == "darwin":
@@ -1175,7 +1219,7 @@ def main(argv):
     if cmd == "dist": cmd_dist(T); return 0
     if cmd == "library": cmd_library(argv[1:]); return 0
     if cmd == "report": cmd_report(T); return 0
-    if cmd not in ("import", "analyze", "recompile", "build", "ready", "run", "test", "capture", "replay", "accept", "check", "coverage", "verify", "recipes", "versions", "pgo", "steam", "gaps"):
+    if cmd not in ("import", "analyze", "recompile", "build", "ipa", "ready", "run", "test", "capture", "replay", "accept", "check", "coverage", "verify", "recipes", "versions", "pgo", "steam", "gaps"):
         usage(); return 1
     g = Game(T, cmd)
     arg3 = argv[2] if len(argv) > 2 else ""
@@ -1185,6 +1229,7 @@ def main(argv):
     elif cmd == "analyze": cmd_analyze(g)
     elif cmd == "recompile": cmd_recompile(g)
     elif cmd == "build": cmd_build(g, arg3)
+    elif cmd == "ipa": cmd_ipa(g)
     elif cmd == "ready": cmd_ready(g)
     elif cmd == "run": cmd_run(g, arg3)
     elif cmd == "test": cmd_test(g)

@@ -1,4 +1,4 @@
-/* platform.h on POSIX: macOS, Linux (and Android) */
+/* platform.h on POSIX: macOS, Linux (and Android, iOS: the same calls, and iOS's own start in platform_ios.c) */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE   /* glibc: pthread_getname_np */
 #endif
@@ -12,7 +12,10 @@
 #include <unistd.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
-#if !defined(__ANDROID__)
+#ifdef __APPLE__
+#include <TargetConditionals.h>   /* (TARGET_OS_IPHONE: no execinfo there, as on Android) */
+#endif
+#if !defined(__ANDROID__) && !TARGET_OS_IPHONE
 #include <execinfo.h>
 #endif
 
@@ -50,7 +53,7 @@ static void install(void) {
 void plat_add_fault_hook(PlatFaultHook hook) { install(); if (nhooks < MAX_HOOKS) hooks[nhooks++] = hook; }
 void plat_set_crash_handler(PlatCrashFn fn) { crash_fn = fn; install(); }
 void plat_backtrace(FILE *f) {
-#if !defined(__ANDROID__)
+#if !defined(__ANDROID__) && !TARGET_OS_IPHONE
 	void *bt[48]; int n = backtrace(bt, 48);
 	fflush(f); backtrace_symbols_fd(bt, n, fileno(f));
 #else

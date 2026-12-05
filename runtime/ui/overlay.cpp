@@ -43,6 +43,8 @@
  */
 #include "imgui.h"
 #include "imgui_internal.h"   /* ClosePopupsExceptModals (Escape with a bar menu open: overlay_bar_dismiss below); ImFontAtlasTextureBlockConvert (prompts_load) */
+#include "touch_scroll.h"
+static NativTouchScroll g_touch_scroll;
 #include "backends/imgui_impl_sdl3.h"
 #include "backends/imgui_impl_sdlgpu3.h"
 #include "gpulock.h"   /* the SDL submit below is the locked one, and ImGui's own submits run under the same lock (render_frame): Homebrew SDL 3.4.16's Metal fence race, see that header */
@@ -51,6 +53,15 @@
 #include "commondlg.h"
 #include "savedlg.h"
 #include "ui_theme.h"
+#include "vpad_draw.h"
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#if TARGET_OS_IPHONE
+extern "C" int window_gamepad_connected(void);
+extern "C" void window_vpad_state(uint32_t *btn, float xy[4]);
+#endif
+#include <cmath>
+#endif
 #include "languages.h"
 #define STBI_NO_STDIO
 #include "third_party/stb/stb_image.h"   /* (its implementation: runtime/media/jpeg.c) */
@@ -148,6 +159,7 @@ int overlay_init(SDL_GPUDevice *device, SDL_Window *window, SDL_GPUTextureFormat
 void overlay_shutdown(void) {
 	if (!g_ctx) return;
 	ImGui::SetCurrentContext(g_ctx);
+	g_touch_scroll.cancel();
 	ImGui_ImplSDLGPU3_Shutdown();
 	if (g_has_window) ImGui_ImplSDL3_Shutdown();
 	ImGui::DestroyContext(g_ctx);
@@ -221,7 +233,7 @@ void overlay_process_event(const SDL_Event *event) {
 		if (in != -9) return;   /* (a button that can't be bound: nothing) */
 	}
 	ImGui::SetCurrentContext(g_ctx);
-	ImGui_ImplSDL3_ProcessEvent(event);
+	if (!g_touch_scroll.event(*event, g_open)) ImGui_ImplSDL3_ProcessEvent(event);
 }
 
 /* ---- the settings both the full menu's pages and the menu bar's menus edit: read once from settings.c
@@ -647,8 +659,13 @@ static void build_ui(void) {
 	}
 	ImGui::EndChild();
 	ImGui::SameLine(0, em * 0.8f);
+	/* A new page must not inherit the previous page's fling. */
+	static int scroll_section = -1;
+	const bool new_section = scroll_section != g_section;
+	if (new_section) { g_touch_scroll.cancel(); scroll_section = g_section; }
 	/* the page */
 	ImGui::PushStyleColor(ImGuiCol_ChildBg, ui::bg);
+	if (new_section) ImGui::SetNextWindowScroll(ImVec2(0, 0));
 	ImGui::BeginChild("page", ImVec2(0, -foot), ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding);
 	ImGui::PopStyleColor();
 	ui::heading(g_tab_names[g_section], em * 1.25f);
@@ -660,9 +677,12 @@ static void build_ui(void) {
 	ImGui::EndChild();
 	/* the foot */
 	ImGui::Dummy(ImVec2(0, em * 0.15f));
+#if !TARGET_OS_IPHONE
 	if (ImGui::Button("Capture frame (F12)")) g_want_capture = true;
-	if (SDL_HasGamepad()) { const char *b, *tr; shoulder_names(&b, &tr); ImGui::SameLine(); ImGui::TextDisabled("%s: sections   Esc, F10 or the PS button closes this menu", b); }
-	else { ImGui::SameLine(); ImGui::TextDisabled("Esc, F10 or the PS button closes this menu"); }
+	ImGui::SameLine();
+#endif
+	if (SDL_HasGamepad()) { const char *b, *tr; shoulder_names(&b, &tr); ImGui::TextDisabled("%s: sections   Esc, F10 or the PS button closes this menu", b); }
+	else { ImGui::TextDisabled("Esc, F10 or the PS button closes this menu"); }
 	const char *quit = quit_label();
 	float qw = ImGui::CalcTextSize(quit).x + ImGui::GetStyle().FramePadding.x * 2;
 	ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - qw);
@@ -1188,27 +1208,35 @@ static void build_closed(void) {
 		g_bar_want = false; g_bar_pin_until = -1e9; g_bar_active_t = -1e9; g_hot_since = -1; g_hot_block = true;
 	}
 	if (g_has_window) {
-		if (!g_toast_checked) {   /* the hint, once per game, on this overlay's first windowed frame */
-			g_toast_checked = true;
-			if (!settings_has("touch_intro_shown")) {   /* the player's first game: the touch card first (it says where the menu is too) */
-				g_intro = true; settings_set_int("menu_hint_shown", 1); settings_save(); g_paused = true; apply_pause();
-			} else if (!settings_has("menu_hint_shown")) { g_toast_until = t + TOAST_S; overlay_toast_titled("Menu", "Move the mouse to the top, or press [F10] or the PS button", TOAST_S); settings_set_int("menu_hint_shown", 1); settings_save(); }
-		}
-		const ImVec2 m = io.MousePos;
-		const bool inside = ImGui::IsMousePosValid(&m) && m.x >= 0 && m.x < w && m.y >= 0 && m.y < hgt;   /* (focused but outside the window, e.g. on the title bar: the backend reports a position there too) */
-		const float bar_h = ImGui::GetFrameHeight();
-		const bool in_hot = inside && m.y <= HOT_PX;
-		if (!in_hot) { g_hot_since = -1; g_hot_block = false; }
-		else if (g_hot_since < 0) g_hot_since = t;
-		if (in_hot && !g_hot_block && t - g_hot_since >= HOT_DWELL_S) { g_bar_want = true; g_bar_active_t = t; }
-		const bool over_bar = inside && g_bar_vis > 0 && m.y <= bar_h * g_bar_vis + 2;
-		if (over_bar || popup_open || io.WantCaptureMouse || t < g_bar_pin_until) g_bar_active_t = t;
-		if (g_bar_want && t - g_bar_active_t > HIDE_S) g_bar_want = false;
-		/* the pull tab: with the pointer near the top while the bar is away, and with the hint */
-		const bool near_top = inside && m.y < TAB_NEAR_PX;
-		const float tab_target = (near_top || t < g_toast_until) && g_bar_vis <= 0.01f ? 1.0f : 0.0f;
-		g_tab_a += (tab_target - g_tab_a) * (dt > 0.1f ? 1.0f : dt * 8.0f);
-		if ((tab_target == 0.0f && g_tab_a < 0.02f) || g_bar_vis > 0.01f) g_tab_a = 0;   /* (gone at once as the bar arrives: the two never overlap) */
+			if (!g_toast_checked) {   /* the hint, once per game, on this overlay's first windowed frame */
+				g_toast_checked = true;
+#if TARGET_OS_IPHONE
+				settings_set_int("touch_intro_shown", 1); settings_set_int("menu_hint_shown", 1); settings_save();
+#else
+				if (!settings_has("touch_intro_shown")) {   /* the player's first game: the touch card first (it says where the menu is too) */
+					g_intro = true; settings_set_int("menu_hint_shown", 1); settings_save(); g_paused = true; apply_pause();
+				} else if (!settings_has("menu_hint_shown")) { g_toast_until = t + TOAST_S; overlay_toast_titled("Menu", "Move the mouse to the top, or press [F10] or the PS button", TOAST_S); settings_set_int("menu_hint_shown", 1); settings_save(); }
+#endif
+			}
+			const ImVec2 m = io.MousePos;
+			const bool inside = ImGui::IsMousePosValid(&m) && m.x >= 0 && m.x < w && m.y >= 0 && m.y < hgt;   /* (focused but outside the window, e.g. on the title bar: the backend reports a position there too) */
+#if TARGET_OS_IPHONE
+			g_bar_want = false; g_bar_vis = 0; g_tab_a = 0;
+#else
+			const float bar_h = ImGui::GetFrameHeight();
+			const bool in_hot = inside && m.y <= HOT_PX;
+			if (!in_hot) { g_hot_since = -1; g_hot_block = false; }
+			else if (g_hot_since < 0) g_hot_since = t;
+			if (in_hot && !g_hot_block && t - g_hot_since >= HOT_DWELL_S) { g_bar_want = true; g_bar_active_t = t; }
+			const bool over_bar = inside && g_bar_vis > 0 && m.y <= bar_h * g_bar_vis + 2;
+			if (over_bar || popup_open || io.WantCaptureMouse || t < g_bar_pin_until) g_bar_active_t = t;
+			if (g_bar_want && t - g_bar_active_t > HIDE_S) g_bar_want = false;
+			/* the pull tab: with the pointer near the top while the bar is away, and with the hint */
+			const bool near_top = inside && m.y < TAB_NEAR_PX;
+			const float tab_target = (near_top || t < g_toast_until) && g_bar_vis <= 0.01f ? 1.0f : 0.0f;
+			g_tab_a += (tab_target - g_tab_a) * (dt > 0.1f ? 1.0f : dt * 8.0f);
+			if ((tab_target == 0.0f && g_tab_a < 0.02f) || g_bar_vis > 0.01f) g_tab_a = 0;   /* (gone at once as the bar arrives: the two never overlap) */
+#endif
 		/* the OS cursor: hidden after a few seconds still over the picture, back the moment it moves */
 		const bool moved = m.x != g_last_mouse.x || m.y != g_last_mouse.y; g_last_mouse = m;
 		if (moved || ImGui::IsAnyMouseDown()) g_idle_since = t;
@@ -1232,6 +1260,12 @@ static void build_closed(void) {
 	if (g_bar_vis > 0) build_bar(w);
 	if (g_tab_a > 0) build_tab(w, t);
 	if (g_intro) build_intro();   /* (the touch card in place of the pause banner; the markers drawn over it) */
+#if TARGET_OS_IPHONE
+	if (g_has_window && !window_gamepad_connected() && !g_open && !g_intro && !g_prep_card && !g_layout_card) {
+		uint32_t vb = 0; float xy[4] = {0, 0, 0, 0}; window_vpad_state(&vb, xy);
+		vpad_draw(ImGui::GetBackgroundDrawList(), w, hgt, vb, xy);
+	}
+#endif
 	build_marks();
 	if (g_has_window) { build_save_dialog(w, hgt); build_msg_dialog(w, hgt); build_ime_dialog(w, hgt); }
 	if (g_paused && !g_intro) build_pause_banner(w, hgt);
@@ -1257,11 +1291,20 @@ static void render_frame(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *target, uint
 	ImGui_ImplSDLGPU3_NewFrame();
 	if (have_window) {
 		ImGui_ImplSDL3_NewFrame();
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+		/* the menu is laid out for a desktop's window: 58 by 38 text lines, at the 15-point type ui::apply set. A phone on
+		 * its side has 932 by 430 points, so everything was squeezed into it and cut off (2026-12-02): there the type is as
+		 * large as the window holds whole, and no larger (the game's own picture and the HUD bars are not touched) */
+		const float want = fminf(15.0f, fminf(io.DisplaySize.x / 60.0f, io.DisplaySize.y / 40.0f));
+		static float shown = 15.0f;
+		if (fabsf(want - shown) > 0.25f) { shown = want; ui::apply(want, 1.0f); }
+#endif
 	} else {
 		io.DisplaySize = ImVec2((float)w, (float)h);
 		io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
 		io.DeltaTime = dt_s > 0 ? (float)dt_s : 1.0f / 60.0f;
 	}
+	g_touch_scroll.frame(io.DeltaTime, g_open);
 	ImGui::NewFrame();
 	g_mouse_captured = io.WantCaptureMouse;   /* (computed by NewFrame from where the pointer was: the bar, a menu, the tab) */
 	build();
