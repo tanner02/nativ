@@ -25,6 +25,7 @@ class ExportTests(unittest.TestCase):
             self.assertEqual(args[1:7], ['-arch', 'arm64', '-platform_version', 'ios', '15.0', '26.2'])
             self.assertIn('-syslibroot', args)
             self.assertIn('-adhoc_codesign', args)
+            self.assertIn('-pie', args)
             self.assertNotIn('-static', args)
             self.assertNotIn('-lmingw32', args)
 

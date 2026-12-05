@@ -75,7 +75,7 @@ def macho_link_args(linker, sdk, minimum, objects, libraries, output):
     version = json.loads(settings.read_text(encoding='utf-8')).get('Version', '')
     if not re.fullmatch(r'\d+(?:\.\d+){0,2}', version):
         raise ValueError(f'Cannot determine iPhoneOS SDK version from {settings}')
-    return [str(linker), '-arch', 'arm64', '-platform_version', 'ios', str(minimum), version,
+    return [str(linker), '-arch', 'arm64', '-platform_version', 'ios', str(minimum), version, '-pie',
             '-syslibroot', str(sdk), '-L' + str(Path(sdk)/'usr/lib'),
             '-F' + str(Path(sdk)/'System/Library/Frameworks'),
             '-o', str(output), *objects, *libraries, '-lobjc', '-lSystem', '-adhoc_codesign']

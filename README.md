@@ -6,7 +6,7 @@ Project Nativ turns PS Vita games into native programs for macOS, Linux and Wind
 game. The tools recompile it on your machine, and it runs like any other program, with extras the Vita never had:
 higher resolutions, wider screens, 60 fps and mouse aiming, depending on the game.
 
-Experimental iPhone and iPad builds are available from a Mac with Xcode. After recompiling a game,
+Experimental iPhone and iPad builds are available from macOS with Xcode or Windows with an iOS export toolchain and SDK. After recompiling a game,
 `./vitarecomp ipa <title>` creates an app for sideloading, with on-screen controls or a paired controller.
 See [iPhone and iPad setup](docs/developers.md#iphone-and-ipad).
 
