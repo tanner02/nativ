@@ -8,8 +8,9 @@ import subprocess
 import sys
 import zipfile
 
-root = Path(__file__).resolve().parents[2]
-folder = root / 'build' / 'windows ipa smoke'
+source_root = Path(__file__).resolve().parents[2]
+root = Path(os.environ.get('NATIV_TEST_INSTALL', source_root))
+folder = source_root / 'build' / 'windows ipa smoke'
 folder.mkdir(parents=True, exist_ok=True)
 source = folder / 'game.c'
 source.write_text('''#include "rt.h"
