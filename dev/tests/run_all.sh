@@ -18,6 +18,7 @@ step "Vita sync against a stand-in Vita (vitasync_test.py)" $PY dev/tests/vitasy
 step "copies and versions (packs.py selftest)" env PYTHONPATH=decrypt $PY pipeline/packs.py selftest
 step "spin waits (spin_loads_test.py)" $PY dev/tests/spin_loads_test.py
 step "function analysis (analyze_test.py)" $PY dev/tests/analyze_test.py
+step "Windows IPA tools and archive metadata" $PY dev/tests/ipa_tools_test.py
 step "recompiler against the CPU (recomp_exec_test.py)" $PY dev/tests/recomp_exec_test.py $([ "${1:-}" = quick ] && echo 20 || echo 60)
 step "recompiler on hand-written assembly (recomp_synth_test.py)" $PY dev/tests/recomp_synth_test.py
 

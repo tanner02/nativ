@@ -29,6 +29,12 @@ def run(argv):
 def copy_tree(src, dst):
     """a folder copied whole, its links followed (an app's bundle holds no links): an APFS clone where the two are on one
     volume (no second copy of a game's gigabytes, a moment), else a copy"""
+    # exFAT/FAT game libraries use app0.link rather than a symlink or junction.
+    if not os.path.exists(src) and os.path.isfile(src + '.link'):
+        with open(src + '.link', encoding='utf-8') as reference:
+            target = reference.readline().strip()
+        if not target: raise ValueError(f'empty game folder reference: {src}.link')
+        src = os.path.normpath(os.path.join(os.path.dirname(src), target))
     if sys.platform == "darwin" and subprocess.run(["cp", "-cRL", src, dst], capture_output=True).returncode == 0: return
     shutil.rmtree(dst, ignore_errors=True)
     shutil.copytree(src, dst, symlinks=False)
@@ -36,19 +42,24 @@ def copy_tree(src, dst):
 
 def archive_app(app, output, executable):
     """An IPA with Unix permissions even when the host filesystem is Windows."""
-    with zipfile.ZipFile(output, 'w', zipfile.ZIP_DEFLATED, compresslevel=6, allowZip64=True) as archive:
-        for folder, dirs, files in os.walk(app):
-            dirs.sort()
-            for name in sorted(files):
-                path = os.path.join(folder, name)
-                relative = os.path.relpath(path, app).replace(os.sep, '/')
-                mode = 0o755 if relative == executable else 0o644
-                info = zipfile.ZipInfo('Payload/' + os.path.basename(app) + '/' + relative)
-                info.create_system = 3
-                info.external_attr = (stat.S_IFREG | mode) << 16
-                info.compress_type = zipfile.ZIP_DEFLATED
-                with open(path, 'rb') as src, archive.open(info, 'w', force_zip64=True) as dst:
-                    shutil.copyfileobj(src, dst, length=1024 * 1024)
+    temporary = output + '.partial-' + str(os.getpid())
+    try:
+        with zipfile.ZipFile(temporary, 'w', zipfile.ZIP_DEFLATED, compresslevel=6, allowZip64=True) as archive:
+            for folder, dirs, files in os.walk(app):
+                dirs.sort()
+                for name in sorted(files):
+                    path = os.path.join(folder, name)
+                    relative = os.path.relpath(path, app).replace(os.sep, '/')
+                    mode = 0o755 if relative == executable else 0o644
+                    info = zipfile.ZipInfo('Payload/' + os.path.basename(app) + '/' + relative)
+                    info.create_system = 3
+                    info.external_attr = (stat.S_IFREG | mode) << 16
+                    info.compress_type = zipfile.ZIP_DEFLATED
+                    with open(path, 'rb') as src, archive.open(info, 'w', force_zip64=True) as dst:
+                        shutil.copyfileobj(src, dst, length=1024 * 1024)
+        os.replace(temporary, output)
+    finally:
+        if os.path.exists(temporary): os.remove(temporary)
 
 
 def main(argv):
@@ -141,7 +152,7 @@ def main(argv):
         sign(os.path.join(app, exe), bundle_id, {"com.apple.developer.kernel.increased-memory-limit": True})
         signed_app = app
     ipa = os.path.join(a.out, exe + ".ipa")
-    os.path.exists(ipa) and os.remove(ipa)
+    if sys.platform == "darwin" and os.path.exists(ipa): os.remove(ipa)
     # the archive's shape is an .ipa's: Payload/<the app> (a sideloader looks for nothing else)
     if sys.platform == "darwin":
         payload = os.path.join(stage, "archive", "Payload"); os.makedirs(payload)

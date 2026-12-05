@@ -9,7 +9,8 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 
 def config_path():
-    return Path(os.environ.get('LOCALAPPDATA', str(Path.home()))) / 'ProjectNativ' / 'ios.json'
+    base = os.environ.get('LOCALAPPDATA') or str(Path.home())
+    return Path(base) / 'ProjectNativ' / 'ios.json'
 
 def configuration():
     path = config_path()
@@ -29,6 +30,8 @@ def windows_tools():
     sdk = Path(os.environ.get('ATIV_IOS_SDK') or cfg.get('sdk') or ROOT / 'ios-sdk')
     if not (sdk / 'usr/lib/libSystem.tbd').is_file():
         raise SystemExit('iOS export: set up an iPhoneOS SDK first. Run "Setup iOS export.cmd" or set ATIV_IOS_SDK to its folder.')
+    if not (sdk / 'usr/include/c++/v1/mutex').is_file():
+        raise SystemExit('iOS export: this SDK is missing Apple libc++ headers (usr/include/c++/v1). Use a complete SDK.')
     candidates = [os.environ.get('ATIV_IOS_LLVM'), cfg.get('llvm'),
                   str(ROOT / 'toolchain/llvm-mingw/bin'), shutil.which('clang')]
     compiler = None

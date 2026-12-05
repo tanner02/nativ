@@ -293,6 +293,10 @@ def main(argv):
     CXXFLAGS = ["-O2", "-std=c++17", "-w", "-I", IMGUI, "-I", os.path.join(IMGUI, "backends")] + INCLUDES + sdl_cflags
     if WIN: CXXFLAGS += ["-D_FILE_OFFSET_BITS=64", "-include", os.path.join(RT, "platform", "win32_compat.h")]
     if IOS: CXXFLAGS += TARGET + ["-stdlib=libc++"]
+    if IOS and HOSTED_WINDOWS:
+        # LLVM-MinGW's libc++ headers are configured for Windows threads. Use the
+        # SDK's Apple libc++ headers to match the iOS libraries and system ABI.
+        CXXFLAGS += ["-nostdinc++", "-isystem", os.path.join(windows_sdk, "usr", "include", "c++", "v1")]
     imgui_srcs = [os.path.join(IMGUI, f) for f in ("imgui.cpp", "imgui_draw.cpp", "imgui_tables.cpp", "imgui_widgets.cpp", os.path.join("backends", "imgui_impl_sdl3.cpp"), os.path.join("backends", "imgui_impl_sdlgpu3.cpp"))] + [os.path.join(RT, "ui", "overlay.cpp")]
     # the touch card's input icons (third_party/kenney-prompts/prompts.png) as bytes overlay.cpp includes: a game's binary
     # carries them, wherever it runs from
@@ -306,6 +310,7 @@ def main(argv):
     for s in imgui_srcs:
         o = os.path.join(IMGUIOBJ, os.path.splitext(os.path.basename(s))[0] + ".o")
         rec = made_from([s, os.path.join(RT, "ui", "overlay.h")] + ([PROMPTS_H, os.path.join(RT, "ui", "vpad_draw.h"), os.path.join(RT, "ui", "vpad_layout.h"), os.path.join(RT, "ui", "touch_scroll.h")] if s.endswith("overlay.cpp") else []))
+        rec += "\0".join(CXXFLAGS)  # a changed SDK or compiler configuration invalidates these objects too
         if not object_current(o, rec):
             work.append(([CXX, "-c"] + CXXFLAGS + [s, "-o", f"{o}.{os.getpid()}"], s, o, CXX, True, rec))
 

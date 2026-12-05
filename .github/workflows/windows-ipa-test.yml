@@ -13,7 +13,7 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 45
     env:
-      ATIV_IOS_TOOLCHAIN: ${{ runner.temp }}/ios-libraries
+      ATIV_IOS_TOOLCHAIN: ${{ github.workspace }}/ios-library-build
     steps:
       - uses: actions/checkout@v4
         with:
@@ -39,7 +39,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      ATIV_WIN_TOOLCHAIN: ${{ runner.temp }}/windows-toolchain
+      ATIV_WIN_TOOLCHAIN: ${{ github.workspace }}/windows-toolchain-build
     steps:
       - uses: actions/checkout@v4
         with:
