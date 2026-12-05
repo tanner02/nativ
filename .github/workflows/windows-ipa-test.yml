@@ -95,6 +95,8 @@ jobs:
           "ATIV_IOS_TOOLCHAIN=$env:GITHUB_WORKSPACE\ProjectNativ\ios-toolchain" >> $env:GITHUB_ENV
           "ATIV_IOS_LLVM=$env:GITHUB_WORKSPACE\ProjectNativ\toolchain\llvm-mingw\bin" >> $env:GITHUB_ENV
       - name: Test full Windows-to-iOS compile and export
+        env:
+          NATIV_TEST_INSTALL: ${{ github.workspace }}/ProjectNativ
         shell: pwsh
         run: |
           & '.\ProjectNativ\python\python.exe' -m pip install -r requirements.txt
