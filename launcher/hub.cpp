@@ -2195,7 +2195,6 @@ static void hub_ui(SDL_Window *win) {
 	if (busy) { if (ImGui::Button("Cancel")) task_cancel(); ImGui::SameLine(); }
 	if (ImGui::Button(g_drawer ? "Hide log" : "Show log")) g_drawer = !g_drawer;
 	if (g_drawer) {
-		ImGui::SameLine();
 		if (ImGui::Button("Copy log")) {
 			std::string copy; { std::lock_guard<std::mutex> l(g_log_lock); copy = g_log; }
 			SDL_SetClipboardText(copy.c_str());
