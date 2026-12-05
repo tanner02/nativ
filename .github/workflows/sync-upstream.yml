@@ -1,0 +1,75 @@
+name: Sync upstream into iOS
+
+on:
+  schedule:
+    - cron: '23 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-upstream-ios
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.repository == 'tanner02/nativ'
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: codex/ios-port
+          fetch-depth: 0
+      - name: Merge upstream in the runner
+        id: merge
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git fetch --no-tags https://github.com/TheLostPantheon/nativ.git main
+          upstream=$(git rev-parse FETCH_HEAD)
+          if git merge-base --is-ancestor "$upstream" HEAD; then
+            echo 'changed=false' >> "$GITHUB_OUTPUT"
+            echo 'The iOS branch already contains upstream main.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # A regular merge preserves local commits. Conflicts require a human;
+          # never use reset, force-push, or a strategy that silently picks a side.
+          if ! git merge --no-ff --no-edit "$upstream"; then
+            {
+              echo '## Upstream sync needs manual conflict resolution'
+              echo 'The remote iOS branch was left unchanged.'
+              echo '```'
+              git diff --name-only --diff-filter=U
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            git merge --abort
+            exit 1
+          fi
+          echo 'changed=true' >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-python@v5
+        if: steps.merge.outputs.changed == 'true'
+        with:
+          python-version: '3.13'
+      - name: Install test dependencies
+        if: steps.merge.outputs.changed == 'true'
+        run: |
+          brew install sdl3 pkg-config
+          python -m pip install -r requirements.txt unicorn==2.1.4 pyelftools==0.33
+      - name: Validate merged runtime including iOS regressions
+        if: steps.merge.outputs.changed == 'true'
+        run: CC=clang PYTHON=python bash dev/tests/run_all.sh
+      - name: Publish validated merge
+        if: steps.merge.outputs.changed == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # A concurrent edit rejects this normal push instead of overwriting it.
+          git push origin HEAD:refs/heads/codex/ios-port
+          echo "Merged upstream into codex/ios-port: $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Report failure
+        if: failure()
+        run: echo 'Sync failed. No unvalidated merge was published. Review the failed step before retrying.' >> "$GITHUB_STEP_SUMMARY"
