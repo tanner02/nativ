@@ -33,8 +33,13 @@ jobs:
       - name: Prepare builder
         run: |
           test "$(uname -m)" = arm64
-          brew install cmake ninja pkg-config
+          brew install cmake ninja pkg-config coreutils
+          echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
           python -m pip install -r requirements.txt
+      - uses: actions/cache@v4
+        with:
+          path: mac-toolchain
+          key: mac-arm64-toolchain-${{ hashFiles('runtime/platform/macos/setup-toolchain.sh') }}
       - name: Build pinned macOS dependencies
         run: bash runtime/platform/macos/setup-toolchain.sh
       - name: Package launcher and runtime
