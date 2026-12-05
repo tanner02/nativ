@@ -70,9 +70,11 @@ jobs:
           assert 'Build for iPhone / iPad' in (root / 'launcher/hub.cpp').read_text()
           assert not (root / 'dump').exists()
           assert not list(root.rglob('*.ipa'))
-          help_text = subprocess.check_output([str(root/'python/bin/python3'),
-              str(root/'pipeline/vitarecomp.py'), '--help'], text=True)
-          assert 'ipa' in help_text
+          subprocess.run([str(root/'python/bin/python3'), '-c', 'import capstone, Crypto'], check=True)
+          help_result = subprocess.run([str(root/'python/bin/python3'),
+              str(root/'pipeline/vitarecomp.py'), '--help'], text=True, capture_output=True)
+          # This CLI intentionally returns 1 for its usage/help page.
+          assert help_result.returncode == 1 and 'vitarecomp ipa' in help_result.stdout, help_result
           plist = app / 'Contents/Info.plist'
           data = plistlib.loads(plist.read_bytes())
           data['CFBundleShortVersionString'] = data['CFBundleVersion'] = tag.removeprefix('ios-v')
