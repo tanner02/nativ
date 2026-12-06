@@ -41,6 +41,7 @@ done
 # The touch test drives real ImGui controls and needs SDL3's event headers.
 if pkg-config --exists sdl3 2>/dev/null; then
     step "touch scrolling and slider intent" $PY runtime/tests/touch_scroll_test.py
+    step "smooth wheel scrolling" $PY runtime/tests/wheel_scroll_test.py
 else
     echo "touch scrolling: skipped (SDL3 development headers not installed)"
 fi

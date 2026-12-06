@@ -44,6 +44,8 @@
 #include "imgui.h"
 #include "imgui_internal.h"   /* ClosePopupsExceptModals (Escape with a bar menu open: overlay_bar_dismiss below); ImFontAtlasTextureBlockConvert (prompts_load) */
 #include "touch_scroll.h"
+#include "wheel_scroll.h"
+static NativWheelScroll g_wheel_scroll;
 static NativTouchScroll g_touch_scroll;
 #include "backends/imgui_impl_sdl3.h"
 #include "backends/imgui_impl_sdlgpu3.h"
@@ -1309,6 +1311,7 @@ static void render_frame(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *target, uint
 	}
 	g_touch_scroll.frame(io.DeltaTime, g_open);
 	ImGui::NewFrame();
+	g_wheel_scroll.frame();
 	g_mouse_captured = io.WantCaptureMouse;   /* (computed by NewFrame from where the pointer was: the bar, a menu, the tab) */
 	build();
 	ImGui::Render();
