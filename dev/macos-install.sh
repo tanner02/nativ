@@ -18,6 +18,12 @@ set -euo pipefail
 PY_VER=3.13.17
 PY_REL=20261021
 PY_SHA=9c985cbf327425873469896ce748c7134b6deca8edb81e93c589ad2fc5aff445   # aarch64-apple-darwin-install_only
+ARCH=${NATIV_MAC_ARCH:-$(uname -m)}
+case $ARCH in
+  arm64) PY_ARCH=aarch64 ;;
+  x86_64) PY_ARCH=x86_64; PY_SHA=b7d7c2dd63545cabe996191b6f20f0b652c7de123d9ca451dda7e5f1ebbcbbbc ;;
+  *) echo "Unsupported Mac architecture: $ARCH"; exit 1 ;;
+esac
 H=$(cd "$(dirname "$0")" && pwd); ROOT=$(dirname "$H")
 DEST=${1:?usage: macos-install.sh <folder>}; mkdir -p "$DEST"; DEST=$(cd "$DEST" && pwd)
 APP="$DEST/Project Nativ.app"; OUT="$APP/Contents/Resources"; mkdir -p "$OUT" "$APP/Contents/MacOS"
@@ -38,7 +44,7 @@ for d in SDL3 spirv-cross ffmpeg; do rsync -a --delete --exclude cmake --exclude
 
 # Python
 if [[ ! -x $OUT/python/bin/python3 || "$("$OUT/python/bin/python3" -c 'import platform; print(platform.python_version())')" != "$PY_VER" ]]; then
-  DL=$MT/dl; A=cpython-$PY_VER+$PY_REL-aarch64-apple-darwin-install_only.tar.gz
+  DL=$MT/dl; A=cpython-$PY_VER+$PY_REL-${PY_ARCH}-apple-darwin-install_only.tar.gz
   verify() { local h; h=$(sha256sum "$1" 2>/dev/null | awk '{print $1}'); [[ -n $h ]] || h=$(shasum -a 256 "$1" | awk '{print $1}'); [[ $h == "$2" ]] && return; echo "checksum mismatch: $1 (expected $2, got $h)"; rm -f "$1"; exit 1; }
   [[ -f $DL/$A ]] || { curl -fL --retry 3 -o "$DL/$A.part" "https://github.com/astral-sh/python-build-standalone/releases/download/$PY_REL/$A" && verify "$DL/$A.part" "$PY_SHA" && mv -f "$DL/$A.part" "$DL/$A"; }
   rm -rf "$OUT/python"; tar xzf "$DL/$A" -C "$OUT"   # (unpacks as python/)
