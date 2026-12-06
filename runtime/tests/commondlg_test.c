@@ -15,7 +15,8 @@ uint8_t *recomp_mem;
 static uint32_t heap = 0x81000000;
 uint32_t guest_alloc(uint32_t size, uint32_t align) { heap = (heap + align - 1) & ~(align - 1); uint32_t a = heap; heap += size; return a; }
 void gwatch_read_open(uint32_t a, uint32_t n) { (void)a; (void)n; }
-int net_online(void) { return 0; }
+static int online;
+int net_online(void) { return online; }
 const char *net_online_needs(void) { return 0; }
 void plat_random(void *buf, size_t n) { memset(buf, 7, n); }
 static int hud;   /* overlay_draws_hud: a window to answer in */
@@ -220,10 +221,27 @@ static void test_app_param(void) {
 	CHECKEQ(call(h_app_param_int, 2, 1, v), 0x80100600); CHECKEQ(call(h_app_param_int, 2, 0, 0), 0x80100600);
 }
 
+/* Offline startup must take the game's cancel path; online modes still succeed. */
+static void test_netcheck(void) {
+	uint32_t res = gzero(0x84);
+	for (online = 0; online <= 1; online++) {
+		CHECKEQ(call(h_net_dlg_init, 0), 0);
+		CHECKEQ(call(h_net_dlg_status, 0), 2);
+		WR32(res, 0xdeadbeef); WR32(res + 4, 0xdeadbeef);
+		CHECKEQ(call(h_net_dlg_result, 1, res), 0);
+		CHECKEQ(RD32(res), online ? 0 : 1);
+		CHECKEQ(RD32(res + 4), online ? 1 : 0);
+		CHECKEQ(call(h_net_dlg_result, 1, 0), 0);
+		CHECKEQ(call(h_net_dlg_term, 0), 0);
+		CHECKEQ(call(h_net_dlg_status, 0), 0);
+	}
+	online = 0;
+}
+
 int main(void) {
 	recomp_mem = mmap(0, 1ull << 32, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
 	if (recomp_mem == MAP_FAILED) { perror("mmap"); return 2; }
-	test_utf16(); test_msg(); test_ime(); test_app_param();
+	test_utf16(); test_msg(); test_ime(); test_app_param(); test_netcheck();
 	fprintf(stderr, "%d checks, %d failed\n", checks, fails);
 	return fails ? 1 : 0;
 }

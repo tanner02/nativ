@@ -34,11 +34,13 @@ DIALOG(DLG_TROPHY, trophy_dlg)
 DIALOG(DLG_NETCHECK, net_dlg)
 DIALOG(DLG_EULA, eula_dlg)
 static void h_dialog_result(Cpu *c) { if (A0) WR32(A0, 0); RET(0); }
-/* SceNetCheckDialogResult {result, psnModeSucceeded, ...}: online (net.h), connected and, in the PSN modes, signed in (np.c's
- * local account) -- with psnModeSucceeded left 0 Killzone took its Multiplayer connect as a failed sign-in and went quietly
- * back to the menu */
+/* SceNetCheckDialogResult {result, psnModeSucceeded, ...}. Offline checks finish as
+ * USER_CANCELED (1), so games can continue without a connection. Reporting OK while
+ * signed out sends WRC4 into its online startup path, where it waits indefinitely.
+ * Online checks retain OK and the local account's successful PSN mode result. */
 static void h_net_dlg_result(Cpu *c) {
-	if (A0) { WR32(A0, 0); WR32(A0 + 4, net_online() ? 1 : 0); }
+	const int online = net_online();
+	if (A0) { WR32(A0, online ? 0 : 1); WR32(A0 + 4, online ? 1 : 0); }
 	if (!net_online() && net_online_needs()) {   /* the game went for its online modes on a version they aren't for: say why it can't (net.h) */
 		static double told; const double now = (double)time(0);
 		if (now - told > 20) { told = now; char b[200]; snprintf(b, sizeof b, "This copy of the game isn't the version online play is for. Add update %s in the launcher, then play again.", net_online_needs());
