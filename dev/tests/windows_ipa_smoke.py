@@ -30,6 +30,9 @@ subprocess.run([sys.executable, str(root/'runtime/build.py'), str(source.with_su
 binary = (folder/'game_ios').read_bytes()
 magic, cpu, _, kind = struct.unpack_from('<IIII', binary)
 assert (magic, cpu, kind) == (0xfeedfacf, 0x100000c, 2)
+# The exported runtime advertises phone motion: verify it links the bridge.
+assert b'/System/Library/Frameworks/CoreMotion.framework/CoreMotion' in binary
+assert b'_ios_motion_init' in binary and b'_ios_motion_poll' in binary
 (folder/'game.img').write_bytes(bytes(4096))
 app0 = folder/'fs/app0'; app0.mkdir(parents=True, exist_ok=True)
 (app0/'synthetic.txt').write_text('Synthetic data. No game or firmware.')
@@ -41,6 +44,7 @@ with zipfile.ZipFile(ipa) as archive:
     name = 'Payload/Nativ-Windows-Export-Test.app/'
     info = plistlib.loads(archive.read(name+'Info.plist'))
     assert info['UILaunchScreen'] == {} and info['UIFileSharingEnabled']
+    assert info.get('NSMotionUsageDescription')
     assert archive.getinfo(name+info['CFBundleExecutable']).external_attr >> 16 & 0o777 == 0o755
     assert archive.read(name+'fs/app0/synthetic.txt').startswith(b'Synthetic data.')
 manifest = {'host': sys.platform, 'python': sys.version, 'synthetic': True,
