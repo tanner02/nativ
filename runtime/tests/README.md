@@ -242,3 +242,11 @@ It prints `all passed`.
 `python3 runtime/tests/ngs_eq_bus_test.py` checks the captured engine EQ gains through real bus routing, including bypass, disabled bands, clearing stale filter history and unaffected ordinary mixers.
 
 `python3 runtime/tests/touch_scroll_test.py` drives real ImGui sliders with touch events: deferred taps, vertical/diagonal scroll safety, horizontal edits, fling interruption, cancellation, multi-touch and consistent momentum at 30/60/120 Hz.
+
+## Shader pointer tracking: `usse_ldst_pointer_test.py`
+
+Checks that scalar immediate loads next to a vertex shader's address register preserve the
+SA pointer used by LDST, while writing the address register itself invalidates that pointer.
+This covers WRC4's adjacent PA2 immediate and PA3 address calculation.
+
+    python3 usse_ldst_pointer_test.py

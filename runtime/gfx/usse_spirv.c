@@ -1322,6 +1322,8 @@ static int writes_word(const UOp *w, int bank, int word) {
 		const int n = w->reps > 0 ? w->reps : 1;
 		return word >= w->dst.num && word < w->dst.num + (w->repmode == RM_SLMSI ? 4 * n : n);
 	}
+	/* LIMM writes one raw word; its decoder leaves the default vector mask set. */
+	if (w->op == OP_LIMM) return w->dst.num == word;
 	if (!w->mask || w->op == OP_LDST || w->op == OP_I32MAD || w->op == OP_I32MAD2 || w->op == OP_I16MAD || w->op == OP_I8MAD) return w->dst.num == word;
 	int lpw = lpw_of(w->dst.type);
 	for (int c = 0; c < 4; c++) if ((w->mask >> c) & 1 && w->dst.num + c / lpw == word) return 1;
