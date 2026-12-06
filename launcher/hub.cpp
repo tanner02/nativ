@@ -26,6 +26,10 @@
 #include "imgui.h"
 #include "backends/imgui_impl_sdl3.h"
 #include "backends/imgui_impl_sdlgpu3.h"
+#include "touch_scroll.h"
+#include "wheel_scroll.h"
+static NativTouchScroll g_touch_scroll;
+static NativWheelScroll g_wheel_scroll;
 #include "ui_theme.h"   /* the look shared with the in-game overlay */
 #include "languages.h"   /* the language list the runtime answers from */
 #include "padbind.h"     /* the controller buttons' names and keys (the in-game menu rebinds them) */
@@ -2520,7 +2524,7 @@ int main(int argc, char **argv) {
 	while (!quit) {
 		SDL_Event e;
 		while (SDL_PollEvent(&e)) {
-			ImGui_ImplSDL3_ProcessEvent(&e);
+			if (!g_touch_scroll.event(e, true)) ImGui_ImplSDL3_ProcessEvent(&e);
 			if (e.type == SDL_EVENT_QUIT || (e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && e.window.windowID == SDL_GetWindowID(win))) quit = true;
 		}
 		if (SDL_GetWindowFlags(win) & SDL_WINDOW_MINIMIZED) { SDL_Delay(50); continue; }
@@ -2556,7 +2560,8 @@ int main(int argc, char **argv) {
 				if (blocked) { g_sac_game = g_task.game; g_sac_open = true; } else g_sac_rebuilt = false;
 			}
 		}
-		ImGui_ImplSDLGPU3_NewFrame(); ImGui_ImplSDL3_NewFrame(); ImGui::NewFrame();
+		ImGui_ImplSDLGPU3_NewFrame(); ImGui_ImplSDL3_NewFrame(); g_touch_scroll.frame(io.DeltaTime, true); ImGui::NewFrame();
+		g_wheel_scroll.frame();
 		hub_ui(win);
 		ImGui::Render();
 		ImDrawData *dd = ImGui::GetDrawData();
