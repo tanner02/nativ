@@ -30,6 +30,16 @@ void ios_motion_poll(SDL_Window *window, int enabled) {
         UIWindow *native = (__bridge UIWindow *)SDL_GetPointerProperty(
             SDL_GetWindowProperties(window), SDL_PROP_WINDOW_UIKIT_WINDOW_POINTER, NULL);
         UIInterfaceOrientation orientation = native.windowScene.interfaceOrientation;
+        /* SDL also supports legacy UIWindow apps without a windowScene. */
+        if (orientation == UIInterfaceOrientationUnknown) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+            orientation = UIApplication.sharedApplication.statusBarOrientation;
+#pragma clang diagnostic pop
+        }
+        if (enabled && orientation == UIInterfaceOrientationUnknown) {
+            static int said; if (!said++) fprintf(stderr, "    motion: waiting for the phone's landscape orientation\n");
+        }
         enabled = enabled && ios_motion_available() &&
             UIInterfaceOrientationIsLandscape(orientation);
         if (!enabled) {
@@ -49,6 +59,8 @@ void ios_motion_poll(SDL_Window *window, int enabled) {
             [manager startAccelerometerUpdates];
             [manager startGyroUpdates];
             running = 1;
+            fprintf(stderr, "    motion: phone sampling started (%s)\n",
+                    orientation == UIInterfaceOrientationLandscapeLeft ? "landscape left" : "landscape right");
         }
         if (last_orientation != (int)orientation) {
             motion_lost();
@@ -63,11 +75,13 @@ void ios_motion_poll(SDL_Window *window, int enabled) {
         if (a && a.timestamp > accel_at && a.timestamp >= began_at) {
             ios_motion_axes(a.acceleration.x, a.acceleration.y, a.acceleration.z, left, 1, sample);
             motion_feed_phone_accel(sample, (uint64_t)(a.timestamp * 1e9));
+            if (!accel_at) fprintf(stderr, "    motion: phone accelerometer samples received\n");
             accel_at = a.timestamp;
         }
         if (g && g.timestamp > gyro_at && g.timestamp >= began_at) {
             ios_motion_axes(g.rotationRate.x, g.rotationRate.y, g.rotationRate.z, left, 0, sample);
             motion_feed_phone_gyro(sample, (uint64_t)(g.timestamp * 1e9));
+            if (!gyro_at) fprintf(stderr, "    motion: phone gyro samples received\n");
             gyro_at = g.timestamp;
         }
     }
