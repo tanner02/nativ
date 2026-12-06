@@ -479,6 +479,7 @@ static void ImGui_ImplSDLGPU3_CreateShaders()
             fragment_shader_info.code = metallib_fragment;
             fragment_shader_info.code_size = sizeof(metallib_fragment);
         }
+#if TARGET_OS_OSX
         else if (supported_formats & SDL_GPU_SHADERFORMAT_MSL)
         {
             // macOS: using MSL source
@@ -491,6 +492,7 @@ static void ImGui_ImplSDLGPU3_CreateShaders()
             fragment_shader_info.code = msl_fragment;
             fragment_shader_info.code_size = sizeof(msl_fragment);
         }
+#endif
     }
 #endif
     bd->VertexShader = SDL_CreateGPUShader(v->Device, &vertex_shader_info);
