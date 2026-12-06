@@ -1751,6 +1751,7 @@ static void sac_modal(void) {
 /* ---- setup: welcome, firmware, games, online, iOS SDK, ready */
 static bool g_setup_open;
 static int g_setup_step;
+static bool g_ios_sdk_required;
 static void stepper(int step) {
 	static const char *const names[] = {"Welcome", "Firmware", "Games", "Online", "iOS SDK", "Ready"};
 	ImDrawList *dl = ImGui::GetWindowDrawList();
@@ -1876,10 +1877,12 @@ static void setup_modal(SDL_Window *win) {
 	}
 	case 4:
 		ui::heading("Build for iPhone / iPad", em * 1.55f);
+		if (g_ios_sdk_required) ImGui::TextWrapped("The iPhoneOS SDK needs to be set up before Nativ can build an IPA. Complete this step, then choose Build for iPhone / iPad again.");
 		ImGui::TextWrapped("Optional: iPhone / iPad export on macOS uses the iPhoneOS SDK included with Xcode. Install Xcode, then prepare the iOS libraries with runtime/platform/ios/setup-toolchain.sh.");
 		if (ImGui::Button("Get Xcode")) SDL_OpenURL("https://developer.apple.com/xcode/resources/");
 		ImGui::Dummy(ImVec2(0, em * 0.5f));
-		if (ui::primary_button("Continue")) g_setup_step = 5;
+		if (ui::primary_button("Continue")) { g_ios_sdk_required = false; g_setup_step = 5; }
+		ImGui::SameLine(); if (ImGui::Button("Skip iOS setup")) { g_ios_sdk_required = false; g_setup_step = 5; }
 		ImGui::SameLine(); if (ImGui::Button("Back")) g_setup_step = 3;
 		break;
 	default:
@@ -2045,7 +2048,7 @@ static void game_card(const Game &g, float w, float name_h) {
 		if (ImGui::MenuItem(g.built ? "Rebuild" : "Build")) start_build(g);
 		ImGui::EndDisabled();
 		ImGui::BeginDisabled(busy || !g.imported);
-		if (ImGui::MenuItem("Build for iPhone / iPad…")) start_ipa(g);   /* (an iOS app: the .ipa a sideloader or Xcode installs) */
+		if (ImGui::MenuItem("Build for iPhone / iPad…")) task_start("Checking iPhoneOS SDK", "ios-sdk-check", g.id, {step("Checking iPhoneOS SDK", {python_exe(), g_root + "/pipeline/ios_setup.py", "--check"})});   /* (an iOS app: the .ipa a sideloader or Xcode installs) */
 		ImGui::EndDisabled();
 		if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Makes the game an app for iPhone and iPad, native and with no emulator:\nrecomp/ios/<game>.ipa, for a sideloader (AltStore, SideStore, Sideloadly) or Xcode to sign\nand install. Needs Xcode and its iOS toolchain, made once by\nruntime/platform/ios/setup-toolchain.sh (docs/developers.md). Supports paired controllers and on-screen controls.");
 		ImGui::BeginDisabled(!g.imported);
@@ -2534,6 +2537,10 @@ int main(int argc, char **argv) {
 			if (g_task.kind == "play" && !g_autoplay.empty() && g_task.ok) quit = true;   /* (--play: the game ended, and with it the launcher Steam started) */
 			else if (g_task.kind == "play") { SDL_RestoreWindow(win); SDL_RaiseWindow(win); }   /* (the game closed: back to the library) */
 			library_scan();
+			if (g_task.kind == "ios-sdk-check" && !g_task.cancelled) {
+				if (g_task.ok) { for (const Game &g : g_games) if (g.id == g_task.game) { start_ipa(g); break; } }
+				else { g_failed.clear(); g_ios_sdk_required = true; g_setup_step = 4; g_setup_open = true; }
+			}
 			if (g_task.kind == "scan" && g_task.ok) scan_load(scan_file());
 			if (g_task.kind == "report" && g_task.ok) open_folder(g_dump + "/reports");
 			if (g_task.kind == "ipa" && g_task.ok) open_folder(g_dump + "/decrypted/" + g_task.game + "/recomp/ios");   /* (the .ipa, shown where it is: a sideloader takes it from there) */
