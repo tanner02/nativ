@@ -34,7 +34,7 @@ step "controller button bindings (padbind_test.c)" unit padbind_test ../core/set
 step "message and text-input dialogs (commondlg_test.c)" unit commondlg_test -I stub -lpthread
 step "NGS voice rules (ngs_rules_test.c)" unit ngs_rules_test
 # Runtime regressions added with the iOS port; these use synthetic data, not game files.
-for test in audio_capture audio_pacing audio_queue gfx_capture_path gfx_capture_timing gpu_depth_transfer gxm_transfer ios_motion ngs_channels ngs_decode_error ngs_eq_bus ngs_lifetime usse_face_flag usse_sample_width; do
+for test in audio_capture audio_pacing audio_queue gfx_capture_path gfx_capture_timing gpu_depth_transfer gxm_transfer ios_motion mtl_background_task ngs_channels ngs_decode_error ngs_eq_bus ngs_lifetime usse_face_flag usse_sample_width; do
     step "$test" $PY "runtime/tests/${test}_test.py"
 done
 # The touch test drives real ImGui controls and needs SDL3's event headers.
