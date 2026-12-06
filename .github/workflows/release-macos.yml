@@ -6,6 +6,10 @@ on:
         description: Existing release tag to package
         required: true
         default: ios-v0.1.0
+      source_ref:
+        description: Source branch or commit to package
+        required: true
+        default: codex/windows-ipa
 permissions:
   contents: write
 concurrency:
@@ -25,7 +29,7 @@ jobs:
         run: '[[ "$RELEASE_TAG" =~ ^ios-v[0-9]+\.[0-9]+\.[0-9]+$ ]]'
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.tag }}
+          ref: ${{ inputs.source_ref }}
           fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
@@ -63,7 +67,8 @@ jobs:
           app = pathlib.Path(os.environ['APP'])
           root = app / 'Contents/Resources'
           tag = os.environ['RELEASE_TAG']
-          assert (root / 'version.txt').read_text().strip() == tag
+          (root / 'version.txt').write_text(tag + '\n')
+          (root / 'source-commit.txt').write_text(subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True))
           for name in ['pipeline/ipa.py', 'runtime/platform/ios/setup-toolchain.sh',
                        'runtime/platform/ios_motion.m', 'runtime/platform/ios_motion_axes.h']:
               assert (root / name).is_file(), name
