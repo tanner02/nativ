@@ -212,3 +212,11 @@ libavcodec.
     cc -O1 -g -w $INC audiodec_test.c ../../third_party/libatrac9/*.c -lm -lpthread -o /tmp/audiodec_test [-DRECOMP_AVCODEC $(pkg-config --cflags --libs libavcodec libavutil)] && /tmp/audiodec_test
 
 It prints `all passed`.
+
+## Shader pointer tracking: `usse_ldst_pointer_test.py`
+
+Checks that scalar immediate loads next to a vertex shader's address register preserve the
+SA pointer used by LDST, while writing the address register itself invalidates that pointer.
+This covers WRC4's adjacent PA2 immediate and PA3 address calculation.
+
+    python3 usse_ldst_pointer_test.py
