@@ -48,8 +48,9 @@ you play.
 
 Windows IPA export is experimental. The Windows test download includes the desktop launcher, Windows LLVM,
 and the iOS dependency libraries. It does not include an iPhoneOS SDK, game data or firmware.
-Extract the download to a writable folder, run `Setup iOS export.cmd`, and provide the path to your iPhoneOS SDK ZIP or extracted
-SDK folder (the folder containing `usr/lib/libSystem.tbd`). Then import/recompile your game as usual
+Extract the download to a writable folder and open **Setup → iOS SDK** in Nativ. Download the linked iPhoneOS 26.2 SDK ZIP,
+choose the file and click **Install iOS SDK**. An extracted SDK folder is also accepted (the folder containing
+`usr/lib/libSystem.tbd`). The standalone `Setup iOS export.cmd` remains available for command-line setup. Then import/recompile your game as usual
 and use **Build for iPhone / iPad**. Sign and install the resulting IPA with your sideloader.
 Configuration is saved in `%LOCALAPPDATA%/ProjectNativ/ios.json`; `ATIV_IOS_SDK`, `ATIV_IOS_LLVM` (LLVM's bin
 folder) and `ATIV_IOS_TOOLCHAIN` override it. Windows targets physical devices; Xcode team signing,

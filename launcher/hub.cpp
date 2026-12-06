@@ -17,7 +17,7 @@
  * ATIV_PREFS=<dir>: the launcher's own files and the shared settings there instead of the user's app folder (a test).
  * ATIV_DUMP=<dir>: the library (games, firmware, licences, builds, saves) there instead of the usual one, library_dir (a
  * fresh library to try setup on; the stages it runs inherit it). ATIV_SHOT=f.ppm (a verification aid, no visible window): renders the hub once into f.ppm and exits;
- * ATIV_SHOT_UI=library|setup:<0-4>|add|settings:<0-4>|game:<title>|sac|sac:again|vplay:<title> picks what is on screen (ATIV_VSYNC_ANSWER=vita|pc|later
+ * ATIV_SHOT_UI=library|setup:<0-5>|more:<title>|add|settings:<0-4>|game:<title>|sac|sac:again|vplay:<title> picks what is on screen (ATIV_VSYNC_ANSWER=vita|pc|later
  * answers Vita sync's choice before a game starts, for a test), ATIV_SHOT_SIZE=WxH the size (1280x800),
  * ATIV_SHOT_SCAN=<rows> a folder search's results (vitarecomp scan's output) in the Add dialog.
  * ATIV_TASK=play:<title>|build:<title>|scan:<folder>|licences:<folder>|firmware:<file> (a verification aid, no window): that
@@ -1751,15 +1751,16 @@ static void sac_modal(void) {
 	ImGui::EndPopup();
 }
 
-/* ---- setup: welcome, firmware, games, ready (first run, or whenever the firmware is missing) */
+/* ---- setup: welcome, firmware, games, online, iOS SDK, ready */
 static bool g_setup_open;
 static int g_setup_step;
+static std::string g_ios_sdk_path;
 static void stepper(int step) {
-	static const char *const names[] = {"Welcome", "Firmware", "Your games", "Online", "Ready"};
+	static const char *const names[] = {"Welcome", "Firmware", "Games", "Online", "iOS SDK", "Ready"};
 	ImDrawList *dl = ImGui::GetWindowDrawList();
 	float h = ImGui::GetTextLineHeight(), r = h * 0.5f;
-	for (int i = 0; i < 5; i++) {
-		if (i) ImGui::SameLine(0, h * 0.9f);
+	for (int i = 0; i < 6; i++) {
+		if (i && !(i == 3 && ImGui::GetWindowWidth() < h * 36)) ImGui::SameLine(0, h * 0.55f);
 		ImVec2 p = ImGui::GetCursorScreenPos();
 		bool done = i == 1 ? g_firmware : i < step, cur = i == step;   /* (firmware: done only when installed, skipped or not) */
 		ImVec4 c = cur ? ui::accent : done ? ui::ready : ui::border;
@@ -1877,6 +1878,33 @@ static void setup_modal(SDL_Window *win) {
 		ImGui::SameLine(); if (ImGui::Button("Back")) g_setup_step = 2;
 		break;
 	}
+	case 4:
+		ui::heading("Build for iPhone / iPad", em * 1.55f);
+#ifdef _WIN32
+		ImGui::TextWrapped("Optional: install the iPhoneOS SDK once to export your games as IPA files. Download the ZIP, then choose it below. Nativ extracts and checks it for you.");
+		if (ImGui::Button("Download iPhoneOS 26.2 SDK")) SDL_OpenURL("https://github.com/xybp888/iOS-SDKs/releases/download/iOS26.2-SDKs/iPhoneOS26.2.sdk.zip");
+		ui::muted_wrapped("Download hosted by the community-maintained xybp888/iOS-SDKs repository on GitHub.");
+		if (path_row("##ios_sdk", g_ios_sdk_path, "Choose the downloaded SDK ZIP")) {
+			static const SDL_DialogFileFilter zip[] = {{"iPhoneOS SDK ZIP", "zip;ZIP"}};
+			pick_file(win, &g_ios_sdk_path, zip, 1);
+		}
+		if (ImGui::Button("Choose an extracted .sdk folder instead")) pick_folder(win, &g_ios_sdk_path);
+		ImGui::BeginDisabled(g_ios_sdk_path.empty() || g_task.running);
+		if (ui::primary_button("Install iOS SDK")) task_start("Setting up iOS export", "ios-sdk", "", {
+			step("Extracting and checking the SDK", {python_exe(), g_root + "/pipeline/ios_setup.py", g_ios_sdk_path}), step("iOS export configured")});
+		ImGui::EndDisabled();
+		if (g_task.kind == "ios-sdk") {
+			task_line();
+			if (!g_task.running && g_task.ok) ui::muted_wrapped("SDK installed. Choose Build for iPhone / iPad from a game's menu to export it.");
+		}
+#else
+		ImGui::TextWrapped("Optional: iPhone / iPad export on macOS uses the iPhoneOS SDK included with Xcode. Install Xcode, then prepare the iOS libraries with runtime/platform/ios/setup-toolchain.sh.");
+		if (ImGui::Button("Get Xcode")) SDL_OpenURL("https://developer.apple.com/xcode/resources/");
+#endif
+		ImGui::Dummy(ImVec2(0, em * 0.5f));
+		if (ui::primary_button("Continue")) g_setup_step = 5;
+		ImGui::SameLine(); if (ImGui::Button("Back")) g_setup_step = 3;
+		break;
 	default:
 		ui::heading("You’re set", em * 1.55f);
 		ImGui::TextWrapped("Each game is built into a native program the first time — a few minutes per game — and starts straight away after that.");
@@ -1886,7 +1914,7 @@ static void setup_modal(SDL_Window *win) {
 		if (g_task.running) { ImGui::Dummy(ImVec2(0, em * 0.3f)); ui::muted_wrapped("Still working on your games: the bar at the bottom of the library shows how far it's got."); }
 		ImGui::Dummy(ImVec2(0, em * 0.6f));
 		if (ui::primary_button("Go to my library")) finish();
-		ImGui::SameLine(); if (ImGui::Button("Back")) g_setup_step = 3;
+		ImGui::SameLine(); if (ImGui::Button("Back")) g_setup_step = 4;
 		break;
 	}
 	ImGui::PopTextWrapPos();
@@ -2032,6 +2060,9 @@ static void game_card(const Game &g, float w, float name_h) {
 		ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax(), m((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f);
 		for (int k = -1; k <= 1; k++) dl->AddCircleFilled(ImVec2(m.x + k * em * 0.32f, m.y), em * 0.09f, ui::u32(ui::text, 0.8f));
 	}
+	/* The card has no padding; restore it before opening its menu. */
+	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(em * 0.8f, em * 0.5f));
+	if (getenv("ATIV_SHOT") && getenv("ATIV_SHOT_UI") && std::string(getenv("ATIV_SHOT_UI")) == "more:" + g.id) ImGui::OpenPopup("more");
 	if (ImGui::BeginPopup("more")) {
 		ImGui::BeginDisabled(busy || !g.imported);
 		if (ImGui::MenuItem(g.built ? "Rebuild" : "Build")) start_build(g);
@@ -2045,7 +2076,7 @@ static void game_card(const Game &g, float w, float name_h) {
 			}
 		}   /* (an iOS app: the .ipa a sideloader or Xcode installs) */
 		ImGui::EndDisabled();
-		if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Choose where to save the IPA for a sideloader to sign and install.\nWindows: run Setup iOS export.cmd once with your iPhoneOS SDK.\nMac: prepare the iOS toolchain with runtime/platform/ios/setup-toolchain.sh and install Xcode.\nSupports paired controllers and on-screen controls.");
+		if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Choose where to save the IPA for a sideloader to sign and install.\nWindows: install the iPhoneOS SDK in Setup first.\nMac: prepare the iOS toolchain with runtime/platform/ios/setup-toolchain.sh and install Xcode.\nSupports paired controllers and on-screen controls.");
 		ImGui::BeginDisabled(!g.imported);
 		if (ImGui::MenuItem("Game settings…")) { make_dir(g_dump + "/decrypted/" + g.id + "/recomp"); g_game_settings = g.id; }
 		ImGui::EndDisabled();
@@ -2065,6 +2096,7 @@ static void game_card(const Game &g, float w, float name_h) {
 			ImGui::SetTooltip("One zip of this game's logs, your settings and the pictures from your last F5,\nto send with a description of what happened. No game files, saves or keys.");
 		ImGui::EndPopup();
 	}
+	ImGui::PopStyleVar();
 	ImGui::Dummy(ImVec2(0, pad * 0.4f));
 	ImGui::EndChild();
 	ImGui::PopStyleVar(); ImGui::PopStyleColor(2);
