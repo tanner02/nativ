@@ -22,6 +22,9 @@
 #import <Metal/Metal.h>
 #import <objc/runtime.h>
 #include <TargetConditionals.h>
+#if TARGET_OS_IPHONE
+#import <UIKit/UIKit.h>
+#endif
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -39,7 +42,7 @@
 #include "mtl_archive.h"
 
 #define MAXSEG 48
-static pthread_mutex_t seg_m = PTHREAD_MUTEX_INITIALIZER, cur_m = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t seg_m = PTHREAD_MUTEX_INITIALIZER, cur_m = PTHREAD_MUTEX_INITIALIZER, flush_m = PTHREAD_MUTEX_INITIALIZER;
 static id<MTLDevice> dev;
 static NSArray *segs;                 /* the segments, for lookups (replaced whole, under seg_m) */
 static int nfound;                    /* compacting: the first nfound of segs are the ones this start found */
@@ -198,6 +201,7 @@ static int place_exclusive(const char *tmp, const char *path) {
 static int warmed;   /* this session's warm-up made every pipeline the recipes name */
 void mtl_archive_flush(int how) {
 	if (!on) return;
+	pthread_mutex_lock(&flush_m);
 	if (how == 1) warmed = 1;
 	@autoreleasepool {
 		pthread_mutex_lock(&cur_m);
@@ -227,7 +231,31 @@ void mtl_archive_flush(int how) {
 			fprintf(stderr, "    gpu: shader archive: compacted (%d older segments removed)\n", k);
 		}
 	}
+	pthread_mutex_unlock(&flush_m);
 }
+#if TARGET_OS_IPHONE
+/* Request time while still active, then serialize on a worker. UIKit may suspend
+ * or terminate the process without running atexit after the player leaves it. */
+static id inactive_observer;
+static void save_when_inactive(void) {
+	__block UIBackgroundTaskIdentifier task = UIBackgroundTaskInvalid;
+	void (^finish)(void) = ^{
+		UIBackgroundTaskIdentifier old = __atomic_exchange_n(&task, UIBackgroundTaskInvalid, __ATOMIC_ACQ_REL);
+		if (old != UIBackgroundTaskInvalid) [UIApplication.sharedApplication endBackgroundTask:old];
+	};
+	task = [UIApplication.sharedApplication beginBackgroundTaskWithName:@"Save shader cache" expirationHandler:^{
+		fprintf(stderr, "    gpu: shader archive: inactive save time expired\n"); finish();
+	}];
+	if (task == UIBackgroundTaskInvalid) return;
+	dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+		@autoreleasepool {
+			mtl_archive_flush(0);
+			fprintf(stderr, "    gpu: shader archive: inactive save completed\n");
+			finish();
+		}
+	});
+}
+#endif
 /* Metal's scratch folders: the first pipeline added to an archive gives it one, com.apple.gpuarchiver/gpuarchiver-<hex> in the
  * user's cache folder, which serializeToURL reads and nothing needs once the archive is written (its pipelines are found
  * without it, in the archive or its file: tested 2026-11-01). Metal never removes them, and every kept library is an archive
@@ -267,15 +295,21 @@ static pthread_mutex_t fl_m = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t f
 void mtl_archive_flush_soon(int warm) {   /* (the render thread: a first session's segment is hundreds of MB) */
 	pthread_mutex_lock(&fl_m); if (fl_req < 1 + !!warm) fl_req = 1 + !!warm; pthread_cond_signal(&fl_c); pthread_mutex_unlock(&fl_m);
 }
-static void *flusher(void *arg) {   /* asked, or ten minutes after a pipeline joined */
+static void *flusher(void *arg) {   /* requested, or periodically while new pipelines remain unsaved */
 	(void)arg;
+#if TARGET_OS_IPHONE
+	pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
+	const uint64_t save_interval_ms = 60000;
+#else
+	const uint64_t save_interval_ms = 600000;
+#endif
 	for (;;) {
 		pthread_mutex_lock(&fl_m);
 		if (!fl_req) { struct timespec t; clock_gettime(CLOCK_REALTIME, &t); t.tv_sec += 10; pthread_cond_timedwait(&fl_c, &fl_m, &t); }
 		const int r = fl_req; fl_req = 0;
 		pthread_mutex_unlock(&fl_m);
 		pthread_mutex_lock(&cur_m); const uint64_t d = dirty_ms; pthread_mutex_unlock(&cur_m);
-		if (r || (d && now_ms() - d > 600000)) mtl_archive_flush(r == 2);
+		if (r || (d && now_ms() - d > save_interval_ms)) mtl_archive_flush(r == 2);
 	}
 	return 0;
 }
@@ -344,6 +378,10 @@ int mtl_archive_open(const char *cache_dir, MtlAirStore store) {
 		air_store = store;
 		orig = method_setImplementation(m, (IMP)new_pipe);
 		on = 1;
+#if TARGET_OS_IPHONE
+		inactive_observer = [[[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationWillResignActiveNotification
+			object:nil queue:nil usingBlock:^(NSNotification *note) { (void)note; save_when_inactive(); }] retain];
+#endif
 		pthread_t t; if (!pthread_create(&t, 0, flusher, 0)) pthread_detach(t);
 		if (!pthread_create(&t, 0, sweeper, 0)) pthread_detach(t);
 		atexit(at_exit);
