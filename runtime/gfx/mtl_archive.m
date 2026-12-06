@@ -21,6 +21,7 @@
  * original does. RECOMP_MTL_ARCHIVE=0: off. */
 #import <Metal/Metal.h>
 #import <objc/runtime.h>
+#include <TargetConditionals.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -67,6 +68,10 @@ static id<MTLBinaryArchive> archive_new(NSURL *url) {   /* (retained) */
 	MTLBinaryArchiveDescriptor *ad = [MTLBinaryArchiveDescriptor new]; ad.url = url;
 	NSError *e = nil; id<MTLBinaryArchive> a = [dev newBinaryArchiveWithDescriptor:ad error:&e];
 	[ad release];
+	if (!a) fprintf(stderr, "    gpu: shader archive: %s failed (%s, domain %s, code %ld)\n",
+	                url ? url.path.UTF8String : "creating an empty archive",
+	                e ? e.localizedDescription.UTF8String : "no Metal error returned",
+	                e ? e.domain.UTF8String : "none", (long)(e ? e.code : 0));
 	return a;
 }
 static void add(MTLRenderPipelineDescriptor *pd) {   /* a pipeline joins this session's segment */
@@ -140,11 +145,23 @@ static void keep_library(MTLRenderPipelineDescriptor *pd, int frag, uint64_t key
 	else { static int said; if (!said++) fprintf(stderr, "    gpu: shader archive: a %s shader's library wasn't kept (%s)\n", frag ? "fragment" : "vertex", e ? e.localizedDescription.UTF8String : "no library in the archive"); }
 	__atomic_add_fetch(&us_keep, now_us() - t0, __ATOMIC_RELAXED);
 }
+/* SDL's precompiled iOS blit libraries use older AIR. On the tested iPhone,
+ * adding them to a shared archive makes serializeToURL succeed but reopening
+ * fail with MTLBinaryArchiveErrorInvalidFile. SDL caches these small pipelines
+ * itself; leave them to Metal's normal path and persist the game's pipelines. */
+static int shared_archive_skip(MTLRenderPipelineDescriptor *pd) {
+#if TARGET_OS_IPHONE
+	return [pd.vertexFunction.name isEqualToString:@"FullscreenVert"] &&
+	       [pd.fragmentFunction.name hasPrefix:@"BlitFrom"];
+#else
+	(void)pd; return 0;
+#endif
+}
 typedef id (*NewPipe)(id, SEL, MTLRenderPipelineDescriptor *, NSError **);
 static id new_pipe(id self, SEL sel, MTLRenderPipelineDescriptor *pd, NSError **err) {   /* (swizzled in for SDL's pipelines: the archive first) */
 	const Want w = want; want = (Want){ 0, 0, 0, 0 };
 	const int archive = w.set ? w.archive : 1;
-	if (!on || self != dev || pd.binaryArchives.count) return ((NewPipe)orig)(self, sel, pd, err);   /* (another device's: its archives would have to be its own) */
+	if (!on || self != dev || pd.binaryArchives.count || shared_archive_skip(pd)) return ((NewPipe)orig)(self, sel, pd, err);   /* (another device's: its archives would have to be its own) */
 	id ps = nil;
 	@autoreleasepool {
 		pthread_mutex_lock(&seg_m); NSArray *look = [[segs retain] autorelease]; pthread_mutex_unlock(&seg_m);
