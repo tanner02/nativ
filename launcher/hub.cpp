@@ -1755,6 +1755,7 @@ static void sac_modal(void) {
 static bool g_setup_open;
 static int g_setup_step;
 static std::string g_ios_sdk_path;
+static bool g_ios_sdk_required;
 static void stepper(int step) {
 	static const char *const names[] = {"Welcome", "Firmware", "Games", "Online", "iOS SDK", "Ready"};
 	ImDrawList *dl = ImGui::GetWindowDrawList();
@@ -1880,6 +1881,7 @@ static void setup_modal(SDL_Window *win) {
 	}
 	case 4:
 		ui::heading("Build for iPhone / iPad", em * 1.55f);
+		if (g_ios_sdk_required) ImGui::TextWrapped("The iPhoneOS SDK needs to be set up before Nativ can build an IPA. Complete this step, then choose Build for iPhone / iPad again.");
 #ifdef _WIN32
 		ImGui::TextWrapped("Optional: install the iPhoneOS SDK once to export your games as IPA files. Download the ZIP, then choose it below. Nativ extracts and checks it for you.");
 		if (ImGui::Button("Download iPhoneOS 26.2 SDK")) SDL_OpenURL("https://github.com/xybp888/iOS-SDKs/releases/download/iOS26.2-SDKs/iPhoneOS26.2.sdk.zip");
@@ -1902,7 +1904,8 @@ static void setup_modal(SDL_Window *win) {
 		if (ImGui::Button("Get Xcode")) SDL_OpenURL("https://developer.apple.com/xcode/resources/");
 #endif
 		ImGui::Dummy(ImVec2(0, em * 0.5f));
-		if (ui::primary_button("Continue")) g_setup_step = 5;
+		if (ui::primary_button("Continue")) { g_ios_sdk_required = false; g_setup_step = 5; }
+		ImGui::SameLine(); if (ImGui::Button("Skip iOS setup")) { g_ios_sdk_required = false; g_setup_step = 5; }
 		ImGui::SameLine(); if (ImGui::Button("Back")) g_setup_step = 3;
 		break;
 	default:
@@ -2069,7 +2072,7 @@ static void game_card(const Game &g, float w, float name_h) {
 		ImGui::EndDisabled();
 		ImGui::BeginDisabled(busy || !g.imported);
 		if (ImGui::MenuItem("Build for iPhone / iPad…")) {
-			g_ipa_game = g.id;
+			task_start("Checking iPhoneOS SDK", "ios-sdk-check", g.id, {step("Checking iPhoneOS SDK", {python_exe(), g_root + "/pipeline/ios_setup.py", "--check"})});
 			if (g_ipa_destination.empty()) {
 				const char *downloads = SDL_GetUserFolder(SDL_FOLDER_DOWNLOADS);
 				g_ipa_destination = downloads && *downloads ? std::string(downloads) + "/Nativ Exports" : g_dump + "/exports";
@@ -2587,6 +2590,10 @@ int main(int argc, char **argv) {
 			if (g_task.kind == "play" && !g_autoplay.empty() && g_task.ok) quit = true;   /* (--play: the game ended, and with it the launcher Steam started) */
 			else if (g_task.kind == "play") { SDL_RestoreWindow(win); SDL_RaiseWindow(win); }   /* (the game closed: back to the library) */
 			library_scan();
+			if (g_task.kind == "ios-sdk-check" && !g_task.cancelled) {
+				if (g_task.ok) g_ipa_game = g_task.game;
+				else { g_failed.clear(); g_ios_sdk_required = true; g_setup_step = 4; g_setup_open = true; }
+			}
 			if (g_task.kind == "scan" && g_task.ok) scan_load(scan_file());
 			if (g_task.kind == "report" && g_task.ok) open_folder(g_dump + "/reports");
 			if (g_task.kind == "ipa" && g_task.ok) { g_ipa_completed = g_ipa_destination; open_folder(g_ipa_completed); }   /* (the .ipa, shown where it is: a sideloader takes it from there) */

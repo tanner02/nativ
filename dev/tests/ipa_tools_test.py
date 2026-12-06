@@ -14,6 +14,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT/'runtime'), str(ROOT/'pipeline')]
 import ios_tools
+import ios_setup
 import ipa
 
 
@@ -94,6 +95,18 @@ class ExportTests(unittest.TestCase):
                 self.assertEqual(Path(ld).name, 'ld64.lld.exe')
                 self.assertEqual(Path(ld).read_bytes(), b'test')
                 self.assertEqual(Path(cc).name, 'clang.exe')
+
+    def test_sdk_check_rejects_missing_sdk_without_saving_configuration(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {'LOCALAPPDATA':tmp}, clear=True), patch.object(sys, 'platform', 'win32'):
+            with self.assertRaises(SystemExit): ios_setup.check()
+            self.assertFalse(ios_tools.config_path().exists())
+
+    def test_sdk_check_requires_dependency_bundle(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(sys, 'platform', 'win32'), patch.object(ios_tools, 'windows_tools'), patch.object(ios_tools, 'toolchain_dir', return_value=tmp):
+            with self.assertRaises(SystemExit): ios_setup.check()
+            archive = Path(tmp)/'SDL3/lib/libSDL3.a'
+            archive.parent.mkdir(parents=True); archive.write_bytes(b'test')
+            ios_setup.check()
 
     def test_invalid_setup_restores_previous_configuration(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {'LOCALAPPDATA':tmp}, clear=True):
