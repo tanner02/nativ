@@ -190,6 +190,7 @@ GuestFn guest_lookup(uint32_t a) {
 	for (int i = 0; !f && i < nmodules; i++) f = modules[i].lookup(a);
 	return f;
 }
+#include "game_compat.h"
 static const char *import_name_any(uint32_t a) {
 	const char *n = recomp_import_name(a);
 	for (int i = 0; !n && i < nmodules; i++) n = modules[i].import_name(a);
@@ -424,6 +425,7 @@ void recomp_call_external(Cpu *c, uint32_t addr) {
 	extern int verify_external(Cpu *c, uint32_t addr);   /* in a checker's child: ends the native run */
 	if (verify_external(c, addr)) return;
 #endif
+	if (game_compat_call(c, addr)) return;
 	/* RECOMP_SCHED=vita: the system-call boundary is where a guest thread is preempted (kernel.c's
 	 * scheduler) -- here before the call, and after a host system call returns (it may have woken a
 	 * higher-priority thread, which the hardware would switch to at once) */
@@ -817,6 +819,7 @@ static void *game(void *arg) {
 		fprintf(stderr, "module %#x start\n", module_starts[i]);
 		fprintf(stderr, "module start returned %#x\n", kernel_run_thread("module_start", module_starts[i]));
 	}
+	game_compat_install();
 	trace_ptr_install();
 	fprintf(stderr, "module_start %#x\n", game_entry);
 	guest_lookup(game_entry & ~1u)(&c);
