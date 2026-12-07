@@ -582,7 +582,8 @@ static uint16_t float_to_half(float f) {
 	uint32_t s = (bits >> 16) & 0x8000, e = (bits >> 23) & 0xFF, m = bits & 0x7FFFFF;
 	if (e == 255) return (uint16_t)(s | 0x7C00 | (m ? 0x200 : 0));
 	int32_t ne = (int32_t)e - 127 + 15;
-	if (ne >= 31) return (uint16_t)(s | 0x7C00);
+	/* Round toward zero: finite overflow stays at the largest finite half. */
+	if (ne >= 31) return (uint16_t)(s | 0x7BFF);
 	if (ne <= 0) { if (ne < -10) return (uint16_t)s; m = (m | 0x800000) >> (uint32_t)(1 - ne); return (uint16_t)(s | (m >> 13)); }
 	return (uint16_t)(s | (uint32_t)(ne << 10) | (m >> 13));
 }

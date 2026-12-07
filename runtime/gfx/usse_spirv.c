@@ -297,6 +297,18 @@ static uint32_t half_to_float_spv(Spv *s, uint32_t h_u32) {
  * screen. Denormals, flush-to-zero, overflow-to-infinity and NaN's quiet bit are all handled now,
  * via OpSelect instead of real branches (this pass stays single-basic-block throughout). */
 static uint32_t float_to_half_spv(Spv *s, uint32_t f) {
+	/* The masked and software converters truncate (RTZ), including overflow.
+	 * Preserve true Inf/NaN, but keep a finite reciprocal above 65504 finite:
+	 * WRC4's damage-mask shader later multiplies that reciprocal by zero. */
+	if (f16_mode() != 2) {
+		uint32_t bits = result1(s, &s->func, SpvOpBitcast, t_uint(s), f);
+		uint32_t mag = uop2(s, SpvOpBitwiseAnd, bits, c_uint(s, 0x7fffffffu));
+		uint32_t over = result2(s, &s->func, SpvOpUGreaterThan, t_bool(s), mag, c_uint(s, 0x477fe000u));
+		uint32_t finite = result2(s, &s->func, SpvOpULessThan, t_bool(s), mag, c_uint(s, 0x7f800000u));
+		uint32_t clamp = result2(s, &s->func, SpvOpLogicalAnd, t_bool(s), over, finite);
+		uint32_t limit = uop2(s, SpvOpBitwiseOr, uop2(s, SpvOpBitwiseAnd, bits, c_uint(s, 0x80000000u)), c_uint(s, 0x477fe000u));
+		f = result1(s, &s->func, SpvOpBitcast, t_float(s), result3(s, &s->func, SpvOpSelect, t_uint(s), clamp, limit, bits));
+	}
 	if (f16_mode()) {
 		uint32_t bits = result1(s, &s->func, SpvOpBitcast, t_uint(s), f), src = f;
 		uint32_t e = result3(s, &s->func, SpvOpBitFieldUExtract, t_uint(s), bits, c_uint(s, 23), c_uint(s, 8));
