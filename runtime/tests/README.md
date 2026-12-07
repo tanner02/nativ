@@ -220,3 +220,11 @@ SA pointer used by LDST, while writing the address register itself invalidates t
 This covers WRC4's adjacent PA2 immediate and PA3 address calculation.
 
     python3 usse_ldst_pointer_test.py
+
+## Instanced draws: `gxm_instance_test.py`
+
+Exercises the actual GXM draw observers and shared stream lowering. It checks that
+indexWrap limits reads to the reused index buffer, each instance gets its own stream
+record, ordinary vertex streams keep their stride, and zero wrap cannot divide by zero.
+
+    python3 gxm_instance_test.py

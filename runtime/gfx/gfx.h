@@ -141,7 +141,19 @@ typedef struct {
 	 * blood) lean on it to win against the wall they lie on; without it they z-fought and flashed in and out. 0 in an
 	 * old capture. */
 	int8_t depth_bias_factor, depth_bias_units;
+	/* An instanced API draw is lowered to one host draw per instance. Old captures use 0. */
+	uint32_t instance_id;
 } GfxDraw;
+
+/* Instance-indexed streams select one record for the whole draw. Lower them to
+ * a constant stream so CPU packing and GPU fetching use the same address. */
+static inline void gfx_instance_streams(GfxDraw *d, const uint16_t source[16], uint32_t instance) {
+	d->instance_id = instance;
+	for (int i = 0; i < d->nstream && i < 16; i++) if (source[i] & 2) {
+		d->stream[i] += instance * d->stride[i];
+		d->stride[i] = 0;
+	}
+}
 
 /* GfxDraw.prim is the SceGxmPrimitiveType exactly as the game passed it to sceGxmDraw (and as
  * sceGxmDrawPrecomputed keeps it in its VDM word): 0x00000000 triangles, 0x04000000 lines,
