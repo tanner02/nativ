@@ -1601,7 +1601,7 @@ static void fetch_vertex_pa_into(const GfxDraw *d, const UsseVertexLayout *vl, u
 		} else usse_pack_attr(inst, slot, comps, 0, 0);
 	}
 	if (vl->index_reg >= 0 && vl->index_reg < 160) inst->pa[vl->index_reg].u = ix;
-	if (vl->instance_reg >= 0 && vl->instance_reg < 160) inst->pa[vl->instance_reg].u = 0;
+	if (vl->instance_reg >= 0 && vl->instance_reg < 160) inst->pa[vl->instance_reg].u = d->instance_id;
 }
 void gfx_fetch_vertex_pa(const GfxDraw *d, const UsseVertexLayout *vl, uint32_t ix, UsseInst *inst) { memset(inst, 0, sizeof *inst); fetch_vertex_pa_into(d, vl, ix, inst); }
 /* the first npa PA words of a vertex, packed exactly as above, straight into `out` (the GPU
@@ -1645,7 +1645,7 @@ void gfx_vertex_pack(const GfxVertexPacker *pk, uint32_t ix, uint32_t *out) {
 		else for (int c = 0; c < p->dcomps; c++) out[p->reg + c / 2] |= usse_float_to_lane(comps[c], 5 /*TY_F16*/) << (16 * (c & 1));
 	}
 	if (pk->index_reg >= 0) out[pk->index_reg] = ix;
-	if (pk->instance_reg >= 0) out[pk->instance_reg] = 0;
+	if (pk->instance_reg >= 0) out[pk->instance_reg] = pk->d->instance_id;
 }
 static const UsseProgram *trace_vprog;   /* RECOMP_TRACE_DRAW: the next vertex of this program is traced (one vertex) */
 static void fetch_interp(const GfxDraw *d, const UsseProgram *vprog, const UsseVertexLayout *vl, UsseDraw *vdraw, uint32_t ix, Vert *o) {

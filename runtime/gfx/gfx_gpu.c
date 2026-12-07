@@ -5169,7 +5169,9 @@ static void vf_plan(const GfxDraw *d, const UsseVertexLayout *vl, int npa, VfPla
 	if (d->index_format) for (uint32_t i = 0; i < n; i++) { uint32_t ix; memcpy(&ix, ib + 4 * i, 4); if (ix < lo) lo = ix; if (ix > hi) hi = ix; }
 	else for (uint32_t i = 0; i < n; i++) { uint16_t ix; memcpy(&ix, ib + 2 * i, 2); if (ix < lo) lo = ix; if (ix > hi) hi = ix; }
 	p->lo = lo; p->hi = hi;
-	if (cpu_vfetch() || !p->ntri || g_points_draw || g_lines_draw) return;
+	/* The packed path supplies the lowered draw's instance ID. The raw-stream
+	 * shader prologue currently supplies zero, so keep ID-reading programs here. */
+	if (cpu_vfetch() || vl->instance_reg >= 0 || !p->ntri || g_points_draw || g_lines_draw) return;
 	GfxVertexPacker pk; gfx_vertex_packer_init(&pk, d, vl, npa);
 	if (pk.slow) return;
 	UsseVfLayout *vf = &p->vf; int j = 0;   /* the packer's plan, attribute by attribute, plus the stream each one reads (its j-th slotted attribute) */

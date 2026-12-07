@@ -240,7 +240,7 @@ static void check_draw(uint32_t cx, const GfxDraw *d, uint32_t vp, uint32_t fp, 
 		if (s >= d->nstream) issue("attribute %d reads stream %d, past the program's %d streams", k, s, d->nstream);
 		else if (!d->stream[s]) issue("attribute %d reads stream %d, which is unbound%s", k, s, pv ? " (precomputed vertex state bound)" : "");
 		else if (!mapped(d->stream[s], 4)) issue("stream %d: data %#x not in guest memory", s, d->stream[s]);
-		else if (!d->stride[s]) issue("stream %d: stride 0", s);
+		/* A zero stride is a valid constant (per-instance) stream. */
 	}
 	uint32_t vgxp = d->vprog, fgxp = d->fprog;
 	if (is_gxp(vgxp) && RD32(vgxp + 0x64) && !d->vuniforms) issue("vertex program needs a default uniform buffer (%u words) but none is %s", RD32(vgxp + 0x64), pv ? "in the precomputed state" : "reserved");
@@ -334,7 +334,7 @@ static int8_t clamp8(int v) { return (int8_t)(v < -128 ? -128 : v > 127 ? 127 : 
  * Uncharted's main thread, 2026-11-01) */
 static int env_flag(const char *name, int *v) { if (*v < 0) *v = getenv(name) != 0; return *v; }
 static int ts_after;   /* (RECOMP_GXM_TWOSIDED_LOG: the stencil tests after a logged draw) */
-static void draw(uint32_t cx, const uint32_t *stream, uint32_t prim, uint32_t index_format, uint32_t indices, uint32_t count) {
+static void draw(uint32_t cx, const uint32_t *stream, uint32_t prim, uint32_t index_format, uint32_t indices, uint32_t count, uint32_t instance) {
 	GfxDraw d;
 	memset(&d, 0, sizeof d);
 	uint32_t pv = RD32(cx + CX_PVSTATE), pf = RD32(cx + CX_PFSTATE);
@@ -345,8 +345,13 @@ static void draw(uint32_t cx, const uint32_t *stream, uint32_t prim, uint32_t in
 	d.nattr = (int)RD32(vp + 0x5c); if (d.nattr > 16) d.nattr = 16;
 	memcpy(d.attr, G(RD32(vp + 0x58)), 8 * d.nattr);
 	d.nstream = (int)RD32(vp + 0x64); if (d.nstream > 16) d.nstream = 16;
-	for (int i = 0; i < d.nstream; i++) d.stride[i] = RD16(RD32(vp + 0x60) + 4 * i);
+	uint16_t source[16] = {0};
+	for (int i = 0; i < d.nstream; i++) {
+		d.stride[i] = RD16(RD32(vp + 0x60) + 4 * i);
+		source[i] = RD16(RD32(vp + 0x60) + 4 * i + 2);
+	}
 	memcpy(d.stream, stream, sizeof d.stream);
+	gfx_instance_streams(&d, source, instance);
 	/* fragment program: GXP +0, the blend info copy at [+0x68] (0: no blending) */
 	d.fprog = RD32(fp);
 	if (RD32(fp + 0x68)) {
@@ -492,11 +497,15 @@ static void streams_of(uint32_t cx, uint32_t *s) { for (int i = 0; i < 16; i++) 
 
 static void o_draw(Cpu *c) {   /* sceGxmDraw(context, primitive, index format, indices, count) */
 	uint32_t s[16]; streams_of(A0, s);
-	draw(A0, s, A1, A2, A3, STK(0));
+	draw(A0, s, A1, A2, A3, STK(0), 0);
 }
-static void o_draw_instanced(Cpu *c) {   /* (context, primitive, index format, indices, count, index wrap): one instance, as gxm.c */
+static void o_draw_instanced(Cpu *c) {
+	/* indexCount is the total across instances; indexWrap is the reused index
+	 * buffer's length, not an additional range to read from that buffer. */
+	const uint32_t count = STK(0), wrap = STK(1);
+	if (!wrap) return;   /* Sony's function reports the invalid call afterwards. */
 	uint32_t s[16]; streams_of(A0, s);
-	draw(A0, s, A1, A2, A3, STK(0));
+	for (uint32_t i = 0; i < count / wrap; i++) draw(A0, s, A1, A2, A3, wrap, i);
 }
 /* sceGxmDrawPrecomputed(context, draw): the draw keeps its parameters only as the six VDM words at
  * +0x14 and its streams patched into its PDS fetch instance ([+4]) through the vertex program's
@@ -513,7 +522,7 @@ static void o_draw_precomputed(Cpu *c) {
 	/* the draw's own vertex program stands in for the context's when no precomputed vertex state says otherwise */
 	uint32_t saved = RD32(A0 + CX_VPROG);
 	if (!RD32(A0 + CX_PVSTATE)) WR32(A0 + CX_VPROG, vp);
-	draw(A0, s, w0 & 0x1c000000u, RD32(pd + 0x1c) & 0x01000000u, RD32(pd + 0x18) & ~1u, w0 & 0x3fffff);
+	draw(A0, s, w0 & 0x1c000000u, RD32(pd + 0x1c) & 0x01000000u, RD32(pd + 0x18) & ~1u, w0 & 0x3fffff, 0);
 	WR32(A0 + CX_VPROG, saved);
 }
 
