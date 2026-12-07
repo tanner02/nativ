@@ -258,3 +258,10 @@ indexWrap limits reads to the reused index buffer, each instance gets its own st
 record, ordinary vertex streams keep their stride, and zero wrap cannot divide by zero.
 
     python3 gxm_instance_test.py
+
+## Half-float overflow: `usse_half_overflow_test.py`
+
+Checks round-toward-zero conversion at the half-float finite boundary, signed finite
+overflow, explicit infinity and NaN, signed zero, ordinary values and subnormals.
+
+    python3 usse_half_overflow_test.py
