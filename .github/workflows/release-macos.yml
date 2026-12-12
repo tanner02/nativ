@@ -10,6 +10,10 @@ on:
         description: Source branch or commit to package
         required: true
         default: codex/windows-ipa
+      publish:
+        description: Replace existing release downloads after validation
+        type: boolean
+        default: true
 permissions:
   contents: write
 concurrency:
@@ -70,9 +74,10 @@ jobs:
           (root / 'version.txt').write_text(tag + '\n')
           (root / 'source-commit.txt').write_text(subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True))
           for name in ['pipeline/ipa.py', 'runtime/platform/ios/setup-toolchain.sh',
-                       'runtime/platform/ios_motion.m', 'runtime/platform/ios_motion_axes.h']:
+                       'runtime/platform/ios_motion.m', 'runtime/platform/ios_motion_axes.h',
+                       'ios-menu/libNativMenu.a', 'ios-menu/manifest.json']:
               assert (root / name).is_file(), name
-          assert 'Build for iPhone / iPad' in (root / 'launcher/hub.cpp').read_text()
+          assert 'Build IPA' in (root / 'launcher/hub.cpp').read_text()
           assert not (root / 'dump').exists()
           assert not list(root.rglob('*.ipa'))
           subprocess.run([str(root/'python/bin/python3'), '-c', 'import capstone, Crypto'], check=True)
@@ -96,7 +101,13 @@ jobs:
             -format UDZO "$RUNNER_TEMP/release-assets/ProjectNativ-$RELEASE_TAG-macos-arm64.dmg"
           cd "$RUNNER_TEMP/release-assets"
           shasum -a 256 ./*.dmg > SHA256SUMS-macos-arm64.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-arm64-release
+          path: ${{ runner.temp }}/release-assets/
+          retention-days: 7
       - name: Attach downloads to existing release
+        if: inputs.publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "$RELEASE_TAG" "$RUNNER_TEMP/release-assets/"* --repo "$GITHUB_REPOSITORY" --clobber

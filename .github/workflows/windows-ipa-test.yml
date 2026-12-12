@@ -24,12 +24,13 @@ jobs:
         with:
           path: ${{ env.ATIV_IOS_TOOLCHAIN }}
           key: ios-export-libraries-${{ hashFiles('runtime/platform/ios/setup-toolchain.sh') }}
+          restore-keys: ios-export-libraries-
       - run: bash runtime/platform/ios/setup-toolchain.sh
       - name: Stage libraries without SDK or build trees
         run: |
           mkdir -p bundle
           cp "$ATIV_IOS_TOOLCHAIN/min" bundle/
-          for name in SDL3 spirv-cross ffmpeg; do cp -R "$ATIV_IOS_TOOLCHAIN/$name" bundle/; done
+          for name in SDL3 spirv-cross ffmpeg NativMenu; do cp -R "$ATIV_IOS_TOOLCHAIN/$name" bundle/; done
       - uses: actions/upload-artifact@v4
         with:
           name: ios-libraries
@@ -94,6 +95,8 @@ jobs:
           "ATIV_IOS_SDK=$sdk" >> $env:GITHUB_ENV
           "ATIV_IOS_TOOLCHAIN=$env:GITHUB_WORKSPACE\ProjectNativ\ios-toolchain" >> $env:GITHUB_ENV
           "ATIV_IOS_LLVM=$env:GITHUB_WORKSPACE\ProjectNativ\toolchain\llvm-mingw\bin" >> $env:GITHUB_ENV
+      - name: Validate bundled SwiftUI menu
+        run: python runtime/platform/ios/menu/tests/bundle_test.py
       - name: Test full Windows-to-iOS compile and export
         env:
           NATIV_TEST_INSTALL: ${{ github.workspace }}/ProjectNativ
