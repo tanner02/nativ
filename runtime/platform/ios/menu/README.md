@@ -73,5 +73,8 @@ unsupported choices, dispatch to setters, online-name validation, rebind/cancel,
 and decimal-comma locales. `tests/Preview.m` renders that same emitted catalog
 in a standalone simulator host, without game data. Simulator navigation, text
 editing, keyboard capture and dismissal were checked. Apple and shared LLVM
-Mach-O link paths were checked locally. The menu and LBP neutral motion pose were confirmed on iPhone. Hardware controller
-rebinding and an end-to-end Windows export with this menu remain unverified.
+Mach-O link paths were checked locally. The menu and LBP neutral motion pose were confirmed on iPhone. Windows CI checked
+the packaged desktop build and the complete iOS compile, SwiftUI link, signing and
+synthetic IPA export ([run](https://github.com/tanner02/nativ/actions/runs/48956541339)).
+Hardware controller rebinding and an on-phone test of a Windows-exported IPA with
+this menu remain unverified.
