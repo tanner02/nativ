@@ -155,9 +155,13 @@ def main(argv):
     if sys.platform == "darwin" and os.path.exists(ipa): os.remove(ipa)
     # the archive's shape is an .ipa's: Payload/<the app> (a sideloader looks for nothing else)
     if sys.platform == "darwin":
-        payload = os.path.join(stage, "archive", "Payload"); os.makedirs(payload)
-        run(["cp", "-cR", signed_app, payload])
-        run(["ditto", "-c", "-k", "--keepParent", "--norsrc", os.path.join(stage, "archive", "Payload"), ipa])
+        # Ad-hoc/Simulator apps already have the required Payload/<app> layout.
+        # Archive that directory directly instead of staging another copy of all game data.
+        payload = os.path.join(stage, "Payload")
+        if os.path.normpath(os.path.dirname(signed_app)) != os.path.normpath(payload):
+            payload = os.path.join(stage, "archive", "Payload"); os.makedirs(payload)
+            run(["cp", "-cR", signed_app, payload])
+        run(["ditto", "-c", "-k", "--keepParent", "--norsrc", payload, ipa])
     else:
         archive_app(signed_app, ipa, exe)
     print(ipa)

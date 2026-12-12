@@ -43,6 +43,8 @@ void overlay_shutdown(void);
  * overlay_game_paused -- see its own comment), and keep audio silent (window.c's audio_output checks
  * the same). */
 int overlay_is_open(void);
+/* Drain native UI actions on the window thread, even when no drawable is available. */
+void overlay_tick(void);
 /* the layout card (display.c, the game's thread, as Killzone 1.12 asks whether it's a PS TV, with a controller connected):
  * the game's PS TV layout offered, its touch controls the default (Escape, no window), the game waiting behind it. 2 the
  * PS TV layout, 1 touch. "Remember my choice" stores it as controller_layout. */

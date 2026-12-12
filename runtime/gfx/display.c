@@ -950,7 +950,8 @@ static void h_touch_sampling(Cpu *c) {   /* (port, state): logged (rare; a game 
 
 /* ---- SceMotion. With a gamepad's gyro live (motion.c: a DS4/DualSense's gyroscope and accelerometer,
  * fused), its state; else -- no pad, no gyro, headless runs, the gate -- a console held still, lying
- * flat and face up: the accelerometer reads gravity (0, 0, -1 g), no rotation, identity orientation
+ * flat and face up when enabled but unavailable, upright when explicitly disabled.
+ * The flat pose's accelerometer reads gravity (0, 0, -1 g), no rotation, identity orientation
  * (quaternion x, y, z, w = 0, 0, 0, 1; both matrices identity), basic orientation "screen up" (0, 0, 1).
  * A recording's M lines replay a session's motion. GetState before StartSampling is the console's
  * NOT_SAMPLING error. SceMotionState (0xf8 bytes): u32 timestamp, acceleration +4, angular velocity
@@ -965,6 +966,7 @@ static void put_f(uint32_t a, float f) { memcpy(G(a), &f, 4); }
 extern int motion_live(float acc[3], float gyr[3], float quat[4]);
 extern void motion_matrix(const float quat[4], float m[16]);
 extern void motion_recenter(void);
+extern void motion_idle(float acc[3], float gyr[3], float quat[4]);
 /* the motion state the game sees now: 1 with a live pad or a replayed one (written to a recording) */
 static int motion_now(float a[3], float g[3], float q[4]) {
 	input_rec_init();
@@ -973,7 +975,7 @@ static int motion_now(float a[3], float g[3], float q[4]) {
 		if (logm) { static unsigned n; if (n++ % 60 == 0) fprintf(stderr, "    motion: frame %llu (replay) acc %.3f %.3f %.3f gyro %.3f %.3f %.3f quat %.3f %.3f %.3f %.3f\n", (unsigned long long)frames, a[0], a[1], a[2], g[0], g[1], g[2], q[0], q[1], q[2], q[3]); }
 		return 1;
 	}
-	if (!motion_live(a, g, q)) return 0;
+	if (!motion_live(a, g, q)) { motion_idle(a, g, q); return 0; }
 	if (logm) { static unsigned n; if (n++ % 60 == 0) fprintf(stderr, "    motion: frame %llu (live) acc %.3f %.3f %.3f gyro %.3f %.3f %.3f quat %.3f %.3f %.3f %.3f\n", (unsigned long long)frames, a[0], a[1], a[2], g[0], g[1], g[2], q[0], q[1], q[2], q[3]); }
 	if (rec_file) fprintf(rec_file, "M %llu %g %g %g %g %g %g %g %g %g %g\n", (unsigned long long)frames, a[0], a[1], a[2], g[0], g[1], g[2], q[0], q[1], q[2], q[3]);
 	return 1;
@@ -1001,17 +1003,11 @@ static void h_motion_state(Cpu *c) {
 	uint8_t b[0xf8]; memset(b, 0, sizeof b);
 	uint32_t t32 = (uint32_t)t; memcpy(b, &t32, 4); memcpy(b + 200, &t, 8);
 	float a[3], g[3], q[4];
-	if (!motion_now(a, g, q)) {
-		ms_put_f(b, 12, -1.0f);   /* acceleration z */
-		ms_put_f(b, 52, 1.0f);    /* quaternion w */
-		for (int i = 0; i < 4; i++) { ms_put_f(b, 56 + 20 * i, 1.0f); ms_put_f(b, 120 + 20 * i, 1.0f); }
-		ms_put_f(b, 196, 1.0f);   /* basic orientation z */
-	} else {
-		float m[16]; motion_matrix(q, m); basic_update(a);
-		for (int i = 0; i < 3; i++) { ms_put_f(b, 4 + 4 * i, a[i]); ms_put_f(b, 16 + 4 * i, g[i]); ms_put_f(b, 188 + 4 * i, basic_or[i]); }
-		for (int i = 0; i < 4; i++) ms_put_f(b, 40 + 4 * i, q[i]);
-		for (int i = 0; i < 16; i++) { ms_put_f(b, 56 + 4 * i, m[i]); ms_put_f(b, 120 + 4 * i, m[i]); }
-	}
+	motion_now(a, g, q);
+	float m[16]; motion_matrix(q, m); basic_update(a);
+	for (int i = 0; i < 3; i++) { ms_put_f(b, 4 + 4 * i, a[i]); ms_put_f(b, 16 + 4 * i, g[i]); ms_put_f(b, 188 + 4 * i, basic_or[i]); }
+	for (int i = 0; i < 4; i++) ms_put_f(b, 40 + 4 * i, q[i]);
+	for (int i = 0; i < 16; i++) { ms_put_f(b, 56 + 4 * i, m[i]); ms_put_f(b, 120 + 4 * i, m[i]); }
 	memcpy(G(p), b, sizeof b);
 	RET(0);
 }
@@ -1039,9 +1035,9 @@ static void h_motion_sensor(Cpu *c) {
 static void h_motion_basic(Cpu *c) {   /* (SceFVector3 *) */
 	if (!motion_on) { RET(0x80360206u); return; }
 	float a[3], g[3], q[4];
-	int live = motion_now(a, g, q);
-	if (live) basic_update(a);
-	if (A0) { float v[3] = {0, 0, 1.0f}; if (live) for (int i = 0; i < 3; i++) v[i] = basic_or[i]; memcpy(G(A0), v, 12); }   /* (one copy: see h_motion_state) */
+	motion_now(a, g, q);
+	basic_update(a);
+	if (A0) memcpy(G(A0), basic_or, 12);   /* (one copy: see h_motion_state) */
 	RET(0);
 }
 /* sceMotionReset: the console restarts its orientation estimate; here, the heading recentres */

@@ -297,6 +297,14 @@ def main(argv):
         # LLVM-MinGW's libc++ headers are configured for Windows threads. Use the
         # SDK's Apple libc++ headers to match the iOS libraries and system ABI.
         CXXFLAGS += ["-nostdinc++", "-isystem", os.path.join(windows_sdk, "usr", "include", "c++", "v1")]
+    NATIVE_MENU = IOS and ENV.get("RECOMP_SWIFTUI_MENU") == "1"
+    native_menu_libs = []
+    if NATIVE_MENU:
+        from swiftui_menu import link_flags
+        menu_dir = ENV.get("ATIV_SWIFTUI_MENU") or os.path.join(IT, "NativMenu")
+        try: native_menu_libs = link_flags(menu_dir, sdk[0], ARCH, SDKNAME)
+        except ValueError as exc: die(str(exc))
+        CXXFLAGS += ["-DRECOMP_SWIFTUI_MENU"]
     imgui_srcs = [os.path.join(IMGUI, f) for f in ("imgui.cpp", "imgui_draw.cpp", "imgui_tables.cpp", "imgui_widgets.cpp", os.path.join("backends", "imgui_impl_sdl3.cpp"), os.path.join("backends", "imgui_impl_sdlgpu3.cpp"))] + [os.path.join(RT, "ui", "overlay.cpp")]
     # the touch card's input icons (third_party/kenney-prompts/prompts.png) as bytes overlay.cpp includes: a game's binary
     # carries them, wherever it runs from
@@ -310,6 +318,7 @@ def main(argv):
     for s in imgui_srcs:
         o = os.path.join(IMGUIOBJ, os.path.splitext(os.path.basename(s))[0] + ".o")
         rec = made_from([s, os.path.join(RT, "ui", "overlay.h")] + ([PROMPTS_H, os.path.join(RT, "ui", "vpad_draw.h"), os.path.join(RT, "ui", "vpad_layout.h"), os.path.join(RT, "ui", "touch_scroll.h")] if s.endswith("overlay.cpp") else []))
+        if NATIVE_MENU and s.endswith("overlay.cpp"): rec += made_from(sorted(glob.glob(os.path.join(RT, "platform/ios/menu/*.h"))))
         rec += "\0".join(CXXFLAGS)  # a changed SDK or compiler configuration invalidates these objects too
         if not object_current(o, rec):
             work.append(([CXX, "-c"] + CXXFLAGS + [s, "-o", f"{o}.{os.getpid()}"], s, o, CXX, True, rec))
@@ -410,6 +419,8 @@ def main(argv):
     extras = SPIRV_CROSS + AVCODEC + CURL + EXTRA
     if IOS:
         extras += [os.path.join(RT, "platform", "ios_motion.m"), "-framework", "CoreMotion", "-framework", "UIKit", "-framework", "Foundation"]
+    if NATIVE_MENU:
+        extras += [os.path.join(RT, "platform/ios/menu/ios_menu.m")] + native_menu_libs
     if IOS and HOSTED_WINDOWS:
         extras += [os.path.join(RT, "platform", "ios_availability.m")]
     srcs_h, cflags_x, link_x, i = [], [], [], 0

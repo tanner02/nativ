@@ -19,6 +19,11 @@ step "copies and versions (packs.py selftest)" env PYTHONPATH=decrypt $PY pipeli
 step "spin waits (spin_loads_test.py)" $PY dev/tests/spin_loads_test.py
 step "function analysis (analyze_test.py)" $PY dev/tests/analyze_test.py
 step "Windows IPA tools and archive metadata" $PY dev/tests/ipa_tools_test.py
+native_menu_catalog_test() {
+    ${CXX:-c++} -std=c++17 runtime/platform/ios/menu/tests/catalog_test.cpp -o "$TMP/native-menu-catalog" && "$TMP/native-menu-catalog" > "$TMP/native-menu-catalog.json"
+}
+step "SwiftUI menu library validation" $PY runtime/platform/ios/menu/tests/bundle_test.py
+step "native settings catalog" native_menu_catalog_test
 step "recompiler against the CPU (recomp_exec_test.py)" $PY dev/tests/recomp_exec_test.py $([ "${1:-}" = quick ] && echo 20 || echo 60)
 step "recompiler on hand-written assembly (recomp_synth_test.py)" $PY dev/tests/recomp_synth_test.py
 
@@ -42,6 +47,7 @@ done
 if pkg-config --exists sdl3 2>/dev/null; then
     step "touch scrolling and slider intent" $PY runtime/tests/touch_scroll_test.py
     step "smooth wheel scrolling" $PY runtime/tests/wheel_scroll_test.py
+    step "iOS touch cancellation on focus changes" $PY runtime/tests/ios_input_cancel_test.py
 else
     echo "touch scrolling: skipped (SDL3 development headers not installed)"
 fi

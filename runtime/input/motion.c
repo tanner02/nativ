@@ -22,7 +22,8 @@
  * toward the accelerometer's gravity while it measures about 1 g (moving hard, it doesn't), so tilt
  * stays true and only the heading (yaw) can drift -- recentred on request (R3; sceMotionReset; the
  * menu), which turns the current heading into straight ahead. The quaternion takes the device frame
- * to a world frame with +z up (identity = lying flat, screen up, as the Vita reports at rest).
+ * to a world frame with +z up (identity = lying flat, screen up). SceMotion exposes the
+ * inverse, world -> device; conjugate only when exporting, after fusion/recentring/cross-fades.
  */
 #include <math.h>
 #include <pthread.h>
@@ -193,10 +194,22 @@ int motion_live(float acc[3], float gyr[3], float quat[4]) {
 				for (int i = 0; i < 3; i++) acc[i] = xf_acc[i] * (1 - w) + acc[i] * w;
 			}
 		}
-		quat[0] = o[1]; quat[1] = o[2]; quat[2] = o[3]; quat[3] = o[0];
+		/* Fusion stores device -> world. The guest consumes world -> device.
+		 * Exporting the forward turn made an upright Vita pitch by 180 degrees in LBP. */
+		quat[0] = -o[1]; quat[1] = -o[2]; quat[2] = -o[3]; quat[3] = o[0];
 	}
 	pthread_mutex_unlock(&mx);
 	return live;
+}
+/* No live sensor: gyro-off means a stationary Vita held upright, like the virtual
+ * pad at zero tilt. Keep the historical flat fallback when sensors are enabled
+ * but unavailable. Gravity and orientation must describe the same pose. */
+void motion_idle(float acc[3], float gyr[3], float quat[4]) {
+	int upright = !settings_int("gyro", 1);
+	acc[0] = 0; acc[1] = upright ? -1.0f : 0; acc[2] = upright ? 0 : -1.0f;
+	gyr[0] = gyr[1] = gyr[2] = 0;
+	quat[0] = upright ? -0.7071067811865475f : 0;
+	quat[1] = quat[2] = 0; quat[3] = upright ? 0.7071067811865475f : 1;
 }
 /* the rotation matrix of a quaternion (x, y, z, w), rows as SceFMatrix4 stores them (x, y, z, w rows
  * of four floats, the last row and column the identity's) */

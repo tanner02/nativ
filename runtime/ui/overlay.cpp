@@ -65,10 +65,15 @@ extern "C" void window_vpad_state(uint32_t *btn, float xy[4]);
 #include <cmath>
 #endif
 #include "languages.h"
+#ifdef RECOMP_SWIFTUI_MENU
+#include "ios/menu/ios_menu.h"
+static bool g_native_fallback, g_native_active;
+#endif
 #define STBI_NO_STDIO
 #include "third_party/stb/stb_image.h"   /* (its implementation: runtime/media/jpeg.c) */
 #include "prompts_png.h"                 /* third_party/kenney-prompts/prompts.png as bytes (runtime/build.py writes it) */
 #include <atomic>
+#include <algorithm>
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
@@ -160,6 +165,10 @@ int overlay_init(SDL_GPUDevice *device, SDL_Window *window, SDL_GPUTextureFormat
 	return 1;
 }
 void overlay_shutdown(void) {
+#ifdef RECOMP_SWIFTUI_MENU
+	g_native_fallback = g_native_active = false;
+	nativ_ios_menu_sync(nullptr, nullptr, 0);
+#endif
 	if (!g_ctx) return;
 	ImGui::SetCurrentContext(g_ctx);
 	g_touch_scroll.cancel();
@@ -182,13 +191,21 @@ int overlay_cancel_rebind(void) {   /* Escape: a rebind in progress stops, the m
  * or Game > Pause is on, whichever lasts longer (overlay_game_paused is what display.c and window.c's
  * audio actually poll) */
 static void apply_pause(void) { display_set_paused(g_open || g_paused); }
-void overlay_open(void) { if (g_ctx) { intro_end(); g_open = true; apply_pause(); } }   /* (F10 over the touch card: it's skipped) */
+void overlay_open(void) { if (g_ctx) {
+#ifdef RECOMP_SWIFTUI_MENU
+	if (!g_open) g_native_fallback = false;
+#endif
+	intro_end(); g_open = true; apply_pause(); } }   /* (F10 over the touch card: it's skipped) */
 static void intro_end(void) {   /* the touch card, done or skipped: never again */
 	if (!g_intro) return;
 	g_intro = false; settings_set_int("touch_intro_shown", 1); settings_save();
 	g_paused = false; apply_pause();
 }
 void overlay_close(void) {   /* closing the menu resumes: a Game > Pause doesn't outlive it */
+#ifdef RECOMP_SWIFTUI_MENU
+	g_native_active = false;
+	nativ_ios_menu_sync(nullptr, nullptr, 0);
+#endif
 	if (g_layout_card) { g_layout_card = false; g_layout_ask = 0; g_layout_answer = 1; }   /* (Escape on the layout card: touch, the default) */
 	intro_end();
 	if (g_prep_card) { g_prep_card = false; gfx_gpu_shader_prep_skip(); }   /* (the card closed before the builds were done: Skip) */
@@ -219,6 +236,9 @@ static const char *pad_action_label(int a) {
 	return a >= PBA_L2 ? extra[a - PBA_L2] : window_kb_label(a + 4);
 }
 void overlay_process_event(const SDL_Event *event) {
+#ifdef RECOMP_SWIFTUI_MENU
+	if (g_native_active && g_rebind < 0 && g_prebind < 0 && (event->type < SDL_EVENT_WINDOW_FIRST || event->type > SDL_EVENT_WINDOW_LAST)) return;
+#endif
 	if (!g_ctx || !g_has_window) return;
 	if (g_rebind >= 0 && event->type == SDL_EVENT_KEY_DOWN && !event->key.repeat) { window_kb_bind(g_rebind, event->key.key); g_rebind = -1; return; }   /* (Escape cancels, F10 closes the menu: window.c) */
 	if (g_prebind >= 0 && g_prebind_end == 0) {   /* (Guide opens and closes the menu before it gets here, and has no input in padbind.h) */
@@ -235,6 +255,9 @@ void overlay_process_event(const SDL_Event *event) {
 		}
 		if (in != -9) return;   /* (a button that can't be bound: nothing) */
 	}
+	#ifdef RECOMP_SWIFTUI_MENU
+	if (g_native_active) return;
+	#endif
 	ImGui::SetCurrentContext(g_ctx);
 	if (!g_touch_scroll.event(*event, g_open)) ImGui_ImplSDL3_ProcessEvent(event);
 }
@@ -1687,7 +1710,61 @@ static void build_quit(void) {
 	ImGui::End();
 	ImGui::PopStyleVar();
 }
+#ifdef RECOMP_SWIFTUI_MENU
+#include "ios/menu/native_menu_catalog.h"
+static bool native_menu_frame(void) {
+	static Uint64 last_update;
+	static std::string last_snapshot;
+	bool changed=false;
+	if(g_prebind_end>0 && --g_prebind_end==0){g_prebind=-1;changed=true;}
+	char key[96],value[512];
+	while(nativ_ios_menu_poll(key,sizeof key,value,sizeof value)) {
+		changed=true;native_message.clear();
+		if(!strcmp(key,"resume")){overlay_close();continue;}
+		if(!strcmp(key,"quit")){g_want_quit=true;overlay_close();continue;}
+		if(!strcmp(key,"bindings.cancel")){g_rebind=g_prebind=-1;g_prebind_end=0;continue;}
+		if(!strcmp(key,"capture.key")) {
+			char *end=nullptr;long scan=strtol(value,&end,10);
+			if(g_rebind>=0 && end && !*end && scan>0 && scan<SDL_SCANCODE_COUNT){
+				SDL_Keycode code=SDL_GetKeyFromScancode((SDL_Scancode)scan,SDL_KMOD_NONE,false);
+				if(code==SDLK_ESCAPE)overlay_cancel_rebind();
+				else if(code==SDLK_F10)overlay_close();
+				else if(code){window_kb_bind(g_rebind,code);g_rebind=-1;}
+			}
+			continue;
+		}
+		bool accepted=false;
+		for(const auto &section:native_catalog())for(const auto &row:section.rows)if(row.key==key)accepted=row.apply(value);
+		if(!accepted)native_message="This change could not be applied. Check the value or finish the current binding first.";
+	}
+	if(!g_open || g_native_fallback || g_quit_card || g_layout_card || g_prep_card){
+		g_native_active=false;last_snapshot.clear();if(!g_open)native_message.clear();nativ_ios_menu_sync(nullptr,nullptr,0);return false;
+	}
+	int shown=nativ_ios_menu_sync(g_window,nullptr,1);
+	Uint64 now=SDL_GetTicks();
+	if(shown==0 || changed || now-last_update>=500){
+		last_update=now;
+		const char *name=getenv("RECOMP_GAME_NAME");if(!name||!*name)name=getenv("RECOMP_TITLE");
+		std::string json=native_menu::snapshot(native_catalog(),name?name:"Game",g_rebind>=0?"keyboard":g_prebind>=0?"controller":"",native_message);
+		if(shown==0 || json!=last_snapshot){shown=nativ_ios_menu_sync(g_window,json.c_str(),1);last_snapshot=std::move(json);}
+	}
+	if(shown<0){g_native_fallback=true;nativ_ios_menu_sync(nullptr,nullptr,0);}
+	if(shown>0 && !g_native_active){
+		g_touch_scroll.cancel();ImGui::GetIO().ClearEventsQueue();ImGui::GetIO().ClearInputKeys();ImGui::GetIO().ClearInputMouse();
+	}
+	g_native_active=shown>0;return g_native_active;
+}
+
+#endif
+void overlay_tick(void) {
+#ifdef RECOMP_SWIFTUI_MENU
+	if (g_ctx) native_menu_frame();
+#endif
+}
 void overlay_frame(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *target, uint32_t w, uint32_t h, double dt_s) {
+#ifdef RECOMP_SWIFTUI_MENU
+	if (g_native_active) return;
+#endif
 	if (!overlay_is_open()) return;
 	render_frame(cmd, target, w, h, dt_s, g_has_window, g_quit_card ? build_quit : g_layout_card ? build_layout : g_prep_card ? build_prep : build_ui);
 }

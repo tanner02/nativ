@@ -54,6 +54,10 @@ int main(void) {
         motion_feed_phone_gyro(s, 1000000000ull);
         assert(motion_live(acc, gyro, quat));
         near(acc[0], 0); near(acc[1], -1); near(acc[2], 0);
+        near(quat[0], -sqrtf(.5f)); near(quat[1], 0); near(quat[2], 0); near(quat[3], sqrtf(.5f));
+        float m[16]; motion_matrix(quat,m);
+        // World gravity (0,0,-1) expressed in device space matches acceleration.
+        for (int i=0;i<3;i++) near(-m[i*4+2],acc[i]);
     }
     // Existing gamepad pose conversion is retained.
     reset(); flat = 1;
@@ -63,6 +67,27 @@ int main(void) {
     reset(); flat = 0;
     motion_feed_accel(up, 1000000000ull); motion_feed_gyro(zero, 1000000000ull);
     assert(motion_live(acc, gyro, quat)); near(acc[1], -1);
+    // Gyro-off must match the zero-tilt upright pose, not a flat Vita or stale samples.
+    enabled = 0;
+    assert(!motion_live(acc, gyro, quat));
+    motion_idle(acc, gyro, quat);
+    near(acc[0], 0); near(acc[1], -1); near(acc[2], 0);
+    for (int i = 0; i < 3; i++) near(gyro[i], 0);
+    float matrix[16], world[3]; motion_matrix(quat, matrix);
+    for (int i = 0; i < 3; i++) world[i] = matrix[i]*acc[0] + matrix[4+i]*acc[1] + matrix[8+i]*acc[2];
+    near(world[0], 0); near(world[1], 0); near(world[2], -1);
+    // LBP reads this pitch as -atan2(2*(w*x+y*z),w*w-x*x-y*y+z*z)-pi/2.
+    // The old forward quaternion gave -pi (clamped to looking down), not neutral.
+    float pitch = -atan2f(2*(quat[3]*quat[0]+quat[1]*quat[2]),
+        quat[3]*quat[3]-quat[0]*quat[0]-quat[1]*quat[1]+quat[2]*quat[2]) - 1.57079632679f;
+    near(pitch, 0);
+    float idle_q[4]; memcpy(idle_q, quat, sizeof idle_q);
+    motion_use_virtual(1, &roll); xf_ns = 0;
+    motion_feed_virtual(0, 2000000000ull);
+    assert(motion_live(acc, gyro, quat)); // Virtual tilt remains usable with gyro off.
+    for (int i = 0; i < 4; i++) near(quat[i], idle_q[i]);
+    enabled = 1; motion_idle(acc, gyro, quat);
+    near(acc[2], -1); near(quat[0], 0); near(quat[3], 1);
     // Keyboard/virtual tilt owns the filter when selected; phone reports are dropped.
     motion_use_virtual(1, &roll); motion_lost();
     motion_feed_phone_accel(up, 2000000000ull); motion_feed_phone_gyro(zero, 2000000000ull);

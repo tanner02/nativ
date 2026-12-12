@@ -1022,6 +1022,26 @@ static void vpad_clear(void) {
 	vpad_buttons = 0;
 	for (int i = 0; i < 4; i++) vpad_stick_xy[i] = 0.0f;
 }
+/* UIKit may take a Home/notification gesture without delivering its final finger-up.
+ * Cancel both virtual controls and guest panel contacts when it takes focus. */
+static void phone_input_cancel(void) {
+	buttons = 0; touch_down = 0;
+	gamepad_touch_release();
+	flick_down = 0; twist_drag = 0; twist_down = 0;
+	for (int i = 0; i < KB_N; i++) kb_binds[i].held = 0;
+	vpad_clear();
+}
+static void phone_input_lifecycle(Uint32 type) {
+	if (type == SDL_EVENT_WINDOW_FOCUS_LOST || type == SDL_EVENT_WILL_ENTER_BACKGROUND || type == SDL_EVENT_DID_ENTER_BACKGROUND) {
+		phone_focused = 0;
+		ios_motion_poll(win, 0);
+		phone_input_cancel();
+	}
+	if (type == SDL_EVENT_WINDOW_FOCUS_GAINED || type == SDL_EVENT_DID_ENTER_FOREGROUND) {
+		phone_input_cancel();
+		phone_focused = 1;
+	}
+}
 static void vpad_recompute_buttons(void) {
 	uint32_t b = 0;
 	for (int i = 0; i < 8; i++) if (vpad_f[i].kind == VPAD_BTN) b |= vpad_f[i].mask;
@@ -1315,12 +1335,7 @@ void window_run(void *(*fn)(void *), void *arg) {
 		finger_script();
 		while (SDL_PollEvent(&e)) {
 #if TARGET_OS_IPHONE
-			if (e.type == SDL_EVENT_WINDOW_FOCUS_LOST || e.type == SDL_EVENT_WILL_ENTER_BACKGROUND) {
-				phone_focused = 0;
-				ios_motion_poll(win, 0);
-				vpad_clear();
-			}
-			if (e.type == SDL_EVENT_WINDOW_FOCUS_GAINED || e.type == SDL_EVENT_DID_ENTER_FOREGROUND) phone_focused = 1;
+			phone_input_lifecycle(e.type);
 #endif
 			/* _exit, not SDL_Quit()+exit(): the game thread is still running and may be mid-call
 			 * into SDL (audio_output, window_present) or guest code; tearing down SDL subsystems
@@ -1369,6 +1384,7 @@ void window_run(void *(*fn)(void *), void *arg) {
 			 * the input to keyboard + mouse */
 			if (e.type == SDL_EVENT_FINGER_DOWN || e.type == SDL_EVENT_FINGER_MOTION || e.type == SDL_EVENT_FINGER_UP || e.type == SDL_EVENT_FINGER_CANCELED) {
 #if TARGET_OS_IPHONE
+				if (!phone_focused) continue;
 				if (vpad_finger(&e)) continue;
 #endif
 				screen_finger(&e); continue;
@@ -1709,6 +1725,7 @@ void window_run(void *(*fn)(void *), void *arg) {
 				}
 			}
 		}
+		overlay_tick();   /* UIKit callbacks must drain even while its modal hides the swapchain. */
 		{	/* the menu just closed (any way: F10, Escape, a pad combo, its Resume button): the sticks moved
 			 * while it had the events -- a stick let go with the menu up would otherwise stay deflected */
 			static int was_open; int open = overlay_is_open() || overlay_dialog_active();   /* (the save dialog too) */
