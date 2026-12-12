@@ -17,7 +17,7 @@
  * ATIV_PREFS=<dir>: the launcher's own files and the shared settings there instead of the user's app folder (a test).
  * ATIV_DUMP=<dir>: the library (games, firmware, licences, builds, saves) there instead of the usual one, library_dir (a
  * fresh library to try setup on; the stages it runs inherit it). ATIV_SHOT=f.ppm (a verification aid, no visible window): renders the hub once into f.ppm and exits;
- * ATIV_SHOT_UI=library|setup:<0-5>|more:<title>|add|settings:<0-4>|game:<title>|sac|sac:again|vplay:<title> picks what is on screen (ATIV_VSYNC_ANSWER=vita|pc|later
+ * ATIV_SHOT_UI=library|building|building-log|export|setup:<0-5>|more:<title>|add|settings:<0-4>|game:<title>|sac|sac:again|vplay:<title> picks what is on screen (ATIV_VSYNC_ANSWER=vita|pc|later
  * answers Vita sync's choice before a game starts, for a test), ATIV_SHOT_SIZE=WxH the size (1280x800),
  * ATIV_SHOT_SCAN=<rows> a folder search's results (vitarecomp scan's output) in the Add dialog.
  * ATIV_TASK=play:<title>|build:<title>|scan:<folder>|licences:<folder>|firmware:<file> (a verification aid, no window): that
@@ -1015,7 +1015,8 @@ static bool add_form(SDL_Window *win) {   /* a player's own copy -> decrypted, i
 static void task_line(void) {   /* the running task, inline: spinner, its step, Cancel; or the last failure */
 	if (g_task.running) {
 		ui::spinner(ui::accent);
-		ImGui::TextUnformatted(g_task.name.c_str()); ImGui::SameLine(); ImGui::TextDisabled("%s", task_status().c_str());
+		ImGui::TextWrapped("%s", g_task.name.c_str());
+		ui::muted_wrapped(task_status().c_str());
 	} else if (!g_failed.empty()) {
 		ui::dot(ui::error); ImGui::TextColored(ui::error, "%s didn’t finish.", g_failed.c_str()); ImGui::SameLine();
 		if (ImGui::TextLink("Show the log")) g_drawer = true;
@@ -1574,6 +1575,7 @@ static void settings_modal(void) {
 		}
 		ui::rows_end();
 	}
+	if (g_settings_tab == 3) { ImGui::Spacing(); if (ImGui::TextLink("Support Nativ")) SDL_OpenURL(SUPPORT_PAGE); }
 	ImGui::EndChild();
 	if (ImGui::Button("Use the recommended set")) { Ini r; recommended_into(r); for (auto &e : r.kv) target_write(t, e.first, e.second); }
 	if (ImGui::IsItemHovered()) ImGui::SetTooltip("Fullscreen, %d× resolution, widescreen to the window, 60 fps, direct mouse aim, softer shadows", recommended_scale());
@@ -1761,27 +1763,27 @@ static int g_setup_step;
 static std::string g_ios_sdk_path;
 static bool g_ios_sdk_required;
 static void stepper(int step) {
-	static const char *const names[] = {"Welcome", "Firmware", "Games", "Online", "iOS SDK", "Ready"};
-	ImDrawList *dl = ImGui::GetWindowDrawList();
-	float h = ImGui::GetTextLineHeight(), r = h * 0.5f;
-	for (int i = 0; i < 6; i++) {
-		if (i && !(i == 3 && ImGui::GetWindowWidth() < h * 36)) ImGui::SameLine(0, h * 0.55f);
-		ImVec2 p = ImGui::GetCursorScreenPos();
-		bool done = i == 1 ? g_firmware : i < step, cur = i == step;   /* (firmware: done only when installed, skipped or not) */
-		ImVec4 c = cur ? ui::accent : done ? ui::ready : ui::border;
-		dl->AddCircleFilled(ImVec2(p.x + r, p.y + r), r, ui::u32(c));
-		char n[4]; snprintf(n, sizeof n, "%d", i + 1);
-		ImVec2 ts = ImGui::CalcTextSize(n);
-		dl->AddText(ImVec2(p.x + r - ts.x * 0.5f, p.y + r - ts.y * 0.5f), ui::u32(cur || done ? ui::accent_ink : ui::muted), n);
-		ImGui::Dummy(ImVec2(r * 2, h)); ImGui::SameLine(0, h * 0.35f);
-		ImGui::PushStyleColor(ImGuiCol_Text, cur ? ui::text : ui::muted); ImGui::TextUnformatted(names[i]); ImGui::PopStyleColor();
+	static const char *const names[] = {"Welcome", "Vita firmware", "Your games", "Online play", "iPhone / iPad", "Ready"};
+	step = std::max(0, std::min(step, 5));
+	const float em = ImGui::GetFontSize(), width = ImGui::GetContentRegionAvail().x;
+	ImGui::TextDisabled("SETUP  /  %d OF 6", step + 1);
+	ImGui::SameLine();
+	ImGui::TextUnformatted(names[step]);
+	ImGui::Dummy(ImVec2(0, em * .35f));
+	const ImVec2 p = ImGui::GetCursorScreenPos();
+	const float gap = em * .35f, segment = (width - gap * 5) / 6;
+	for (int i = 0; i < 6; ++i) {
+		const float x = p.x + i * (segment + gap);
+		ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(x,p.y), ImVec2(x+segment,p.y+3), ui::u32(i == step ? ui::accent : ui::border), 2);
 	}
+	ImGui::Dummy(ImVec2(width, em * .75f));
 }
 static void setup_modal(SDL_Window *win) {
 	const ImGuiViewport *vp = ImGui::GetMainViewport();
 	const float em = ImGui::GetFontSize();
 	float w = vp->WorkSize.x < 44 * em ? vp->WorkSize.x * 0.94f : 40 * em;
 	ImGui::SetNextWindowSize(ImVec2(w, 0), ImGuiCond_Always);
+	ImGui::SetNextWindowSizeConstraints(ImVec2(0, 0), ImVec2(w, vp->WorkSize.y * .92f));
 	ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
 	if (g_setup_open && !ImGui::IsPopupOpen("Setup")) ImGui::OpenPopup("Setup");
 	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(1.8f * em, 1.5f * em)); ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
@@ -1793,22 +1795,15 @@ static void setup_modal(SDL_Window *win) {
 	auto finish = [&]() { prefs_set("setup_done", "1"); g_setup_open = false; ImGui::CloseCurrentPopup(); };
 	switch (g_setup_step) {
 	case 0:
-		{	/* the logo: the Vita, its screen dark, the name beneath (assets/brand/logo.svg) */
-			ImDrawList *dl = ImGui::GetWindowDrawList(); const float avail = ImGui::GetContentRegionAvail().x, lw = std::min(em * 12, avail * 0.55f);
-			ImVec2 p = ImGui::GetCursorScreenPos(); p.x += (avail - lw) * 0.5f;
-			ui::vita(dl, p, lw, ui::u32(ui::text), ui::u32(ImVec4(0.051f, 0.059f, 0.075f, 1)));
-			ui::wordmark(dl, ImVec2(p.x + lw * 0.25f, p.y + lw * 310 / 600), lw / 6);
-			ImGui::Dummy(ImVec2(lw, lw * 420 / 600 + em * 0.4f));
-		}
-		ui::heading("Welcome to Project Nativ", em * 1.55f);
-		ImGui::TextWrapped("Nativ rebuilds the PS Vita games you own as native programs for this computer — sharper, wider and faster than the console could run them.");
-		ImGui::Dummy(ImVec2(0, em * 0.3f));
-		ImGui::TextWrapped("It ships no Sony or game code. You bring two things, and they stay on this computer:");
-		ImGui::Bullet(); ImGui::TextWrapped("The PS Vita system software (firmware) update file — free, from Sony's own website.");
-		ImGui::Bullet(); ImGui::TextWrapped("Your own copies of your games and their updates: game folders copied from your Vita, or PKGs, or a whole folder to search.");
-		ImGui::Bullet(); ImGui::TextWrapped("Their licences: a game folder from your Vita carries its own. For PKGs, Nativ fetches yours from your Vita over Wi-Fi, once.");
-		ui::muted_wrapped("Each game plays as one exact release: the US version, at the versions its card lists (Killzone: 1.00 or its 1.12 update). Other regions and versions are recognised and named, but not supported yet.");
-		ImGui::Dummy(ImVec2(0, em * 0.6f));
+		ui::heading("Your games, on iPhone.", em * 1.7f);
+		ImGui::TextWrapped("Turn your Vita games into apps for iPhone and iPad. Everything is built locally on this computer.");
+		ImGui::Dummy(ImVec2(0, em * .7f));
+		ImGui::Bullet(); ImGui::TextWrapped("Install the Vita firmware from Sony.");
+		ImGui::Bullet(); ImGui::TextWrapped("Add your games, updates and licences.");
+		ImGui::Bullet(); ImGui::TextWrapped("Set up iOS export, then build your IPA.");
+		ImGui::Dummy(ImVec2(0, em * .5f));
+		ui::muted_wrapped("You can skip steps and return to Setup later. Playing on this computer is also available.");
+		ImGui::Dummy(ImVec2(0, em * .7f));
 		if (ui::primary_button("Get started")) g_setup_step = 1;
 		ImGui::SameLine(); if (ImGui::Button("Set up later")) finish();
 		break;
@@ -1817,7 +1812,7 @@ static void setup_modal(SDL_Window *win) {
 		if (g_firmware) {
 			ui::dot(ui::ready); ImGui::TextWrapped("Installed (%s). Every game builds against it — nothing more to do here.", g_firmware_version.c_str());
 		} else {
-			ImGui::TextWrapped("Download the PS Vita system software update file from Sony's official page, then choose it below. Its system libraries are decrypted once and every game builds against them.");
+			ImGui::TextWrapped("Download Sony's Vita firmware, then choose the update file below. This is a one-time setup for building games.");
 			ImGui::Dummy(ImVec2(0, em * 0.2f));
 			if (ImGui::Button("Open Sony's download page")) SDL_OpenURL(SONY_FIRMWARE_PAGE);
 			ImGui::SameLine(); ImGui::TextLinkOpenURL("playstation.com/.../psvita/system-software", SONY_FIRMWARE_PAGE);
@@ -1837,7 +1832,7 @@ static void setup_modal(SDL_Window *win) {
 		break;
 	case 2: {
 		ui::heading("Your games", em * 1.55f);
-		ImGui::TextWrapped("Add the games you own, with their updates. Each one is decrypted and checked against its game pack, which says which versions it plays. Your licences are kept once: every later PKG, update or add-on of those games just adds.");
+		ImGui::TextWrapped("Choose a game folder or PKG, and add any updates. Nativ keeps your games and licences in your local library.");
 		ImGui::Dummy(ImVec2(0, em * 0.2f));
 		add_form(win);
 		ImGui::Dummy(ImVec2(0, em * 0.2f)); task_line();
@@ -1858,7 +1853,7 @@ static void setup_modal(SDL_Window *win) {
 		static std::string name; static bool loaded;
 		if (!loaded) { g_shared = ini_load(shared_path()); name = online_name(g_shared); loaded = true; }
 		ui::heading("Your online name", em * 1.55f);
-		ImGui::TextWrapped("The name other players see when you play a game online. It shows as ntv_ and your name, so they know you're playing on PC.");
+		ImGui::TextWrapped("Optional: choose the name other players see in online games. Your name uses the ntv_ prefix.");
 		ImGui::Dummy(ImVec2(0, em * 0.2f));
 		ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted("ntv_"); ImGui::SameLine(0, 0);
 		input_text("##setup_oid", name, em * 12, "your name");
@@ -1901,11 +1896,12 @@ static void setup_modal(SDL_Window *win) {
 		ImGui::EndDisabled();
 		if (g_task.kind == "ios-sdk") {
 			task_line();
-			if (!g_task.running && g_task.ok) ui::muted_wrapped("SDK installed. Choose Build for iPhone / iPad from a game's menu to export it.");
+			if (!g_task.running && g_task.ok) ui::muted_wrapped("SDK installed. Select a game in your library and choose Build IPA.");
 		}
 #else
-		ImGui::TextWrapped("Optional: iPhone / iPad export on macOS uses the iPhoneOS SDK included with Xcode. Install Xcode, then prepare the iOS libraries with runtime/platform/ios/setup-toolchain.sh.");
+		ImGui::TextWrapped("Install Xcode to get the iPhoneOS SDK used for IPA export. The iOS build libraries also need to be prepared once.");
 		if (ImGui::Button("Get Xcode")) SDL_OpenURL("https://developer.apple.com/xcode/resources/");
+		ui::muted_wrapped("For source builds: run runtime/platform/ios/setup-toolchain.sh to prepare the libraries.");
 #endif
 		ImGui::Dummy(ImVec2(0, em * 0.5f));
 		if (ui::primary_button("Continue")) { g_ios_sdk_required = false; g_setup_step = 5; }
@@ -1913,11 +1909,12 @@ static void setup_modal(SDL_Window *win) {
 		ImGui::SameLine(); if (ImGui::Button("Back")) g_setup_step = 3;
 		break;
 	default:
-		ui::heading("You’re set", em * 1.55f);
-		ImGui::TextWrapped("Each game is built into a native program the first time — a few minutes per game — and starts straight away after that.");
-		ImGui::Bullet(); ImGui::TextWrapped("In a game, F10 (or the PS button) opens the menu: display, controls, frame rate, field of view.");
-		ImGui::Bullet(); ImGui::TextWrapped("Settings, at the top right, holds the display, controls and sound for every game; a card's … menu has that game's own options.");
-		ImGui::Bullet(); ImGui::TextWrapped("Setup is at the top right whenever you need it again.");
+		ui::heading("Ready for your first IPA", em * 1.7f);
+		ImGui::TextWrapped("Select a game in your library and choose Build IPA. Nativ checks the tools, builds the game and saves the app to your chosen folder.");
+		ImGui::Dummy(ImVec2(0, em * .5f));
+		ImGui::Bullet(); ImGui::TextWrapped("Sign and install the IPA with your preferred sideloading tool.");
+		ImGui::Bullet(); ImGui::TextWrapped("The first build takes longer. Later builds reuse existing work.");
+		ImGui::Bullet(); ImGui::TextWrapped("Return to Setup any time. Local play is available in the game details.");
 		if (g_task.running) { ImGui::Dummy(ImVec2(0, em * 0.3f)); ui::muted_wrapped("Still working on your games: the bar at the bottom of the library shows how far it's got."); }
 		ImGui::Dummy(ImVec2(0, em * 0.6f));
 		if (ui::primary_button("Go to my library")) finish();
@@ -1929,72 +1926,30 @@ static void setup_modal(SDL_Window *win) {
 }
 
 static bool g_add_open;   /* the Add a game dialog */
-/* the Experimental section's slot, dashed in the section's colour. With no experimental game yet it's a banner across the
- * row saying what one is (any game Nativ has no pack for, built from the player's copy); after some, a card-sized
- * "Add another game" tile at the end of the grid */
-static void dashed_box(ImDrawList *dl, ImVec2 p, ImVec2 q, float r, ImU32 c, float em) {
-	const float dash = em * 0.55f, gap = em * 0.4f, t = 1.3f, pi = 3.14159265f;
-	auto edge = [&](ImVec2 a, ImVec2 b) { float len = std::hypot(b.x - a.x, b.y - a.y); if (len <= 0) return; ImVec2 d((b.x - a.x) / len, (b.y - a.y) / len);
-		for (float s0 = 0; s0 < len; s0 += dash + gap) { float s1 = std::min(len, s0 + dash); dl->AddLine(ImVec2(a.x + d.x * s0, a.y + d.y * s0), ImVec2(a.x + d.x * s1, a.y + d.y * s1), c, t); } };
-	edge(ImVec2(p.x + r, p.y), ImVec2(q.x - r, p.y)); edge(ImVec2(q.x, p.y + r), ImVec2(q.x, q.y - r));
-	edge(ImVec2(q.x - r, q.y), ImVec2(p.x + r, q.y)); edge(ImVec2(p.x, q.y - r), ImVec2(p.x, p.y + r));
-	const ImVec2 cs[4] = { ImVec2(p.x + r, p.y + r), ImVec2(q.x - r, p.y + r), ImVec2(q.x - r, q.y - r), ImVec2(p.x + r, q.y - r) };
-	for (int k = 0; k < 4; k++) { dl->PathArcTo(cs[k], r, pi * (1 + 0.5f * k), pi * (1.5f + 0.5f * k)); dl->PathStroke(c, 0, t); }
-}
-static void add_slot(float w, bool first, bool busy) {
-	const float em = ImGui::GetFontSize(), r = ImGui::GetStyle().ChildRounding, pad = em * 1.2f;
-	ImGui::PushID("add_slot");
-	ImDrawList *dl = ImGui::GetWindowDrawList();
-	const char *title = first ? "Any other Vita game" : "Add another game";
-	const char *body = "Add your copy and Nativ builds it as an experimental game. It gets no game-specific work, so it may not start or may crash, and it comes with no support.";
-	const float bw = ImGui::CalcTextSize("+ Add a game").x + ImGui::GetStyle().FramePadding.x * 4, bh = ImGui::GetFrameHeight(), mr = em * (first ? 0.75f : 0.55f);
-	ImGui::PushFont(nullptr, em * 1.15f); const ImVec2 ts = ImGui::CalcTextSize(title); ImGui::PopFont();
-	ImVec2 p = ImGui::GetCursorScreenPos();
-	if (first) {   /* the banner: mark, title and what it means on the left, the button on the right */
-		const float textx = pad + mr * 2 + em * 0.9f, wrap = w - textx - bw - pad * 2;
-		const ImVec2 bs = ImGui::CalcTextSize(body, nullptr, false, wrap);
-		const float h = std::max(ts.y + em * 0.3f + bs.y, bh) + pad * 2;
-		const ImVec2 q(p.x + w, p.y + h);
-		dl->AddRectFilled(p, q, ui::u32(ui::experimental, 0.035f), r);
-		dashed_box(dl, p, q, r, ui::u32(ui::experimental, 0.45f), em);
-		ui::tier_mark(dl, ImVec2(p.x + pad + mr, p.y + h * 0.5f), mr, 1, ui::u32(ui::experimental, 0.9f));
-		const float ty = p.y + (h - (ts.y + em * 0.3f + bs.y)) * 0.5f;
-		ImGui::PushFont(nullptr, em * 1.15f); dl->AddText(ImVec2(p.x + textx, ty), ui::u32(ui::text), title); ImGui::PopFont();
-		ImGui::SetCursorScreenPos(ImVec2(p.x + textx, ty + ts.y + em * 0.3f));
-		ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + wrap); ImGui::PushStyleColor(ImGuiCol_Text, ui::muted); ImGui::TextWrapped("%s", body); ImGui::PopStyleColor(); ImGui::PopTextWrapPos();
-		ImGui::SetCursorScreenPos(ImVec2(q.x - pad - bw, p.y + (h - bh) * 0.5f));
-		ImGui::BeginDisabled(busy); if (ImGui::Button("+ Add a game", ImVec2(bw, 0))) g_add_open = true; ImGui::EndDisabled();
-		ImGui::SetCursorScreenPos(p); ImGui::Dummy(ImVec2(w, h));
-	} else {       /* the tile: a card's cover in size, the mark, "Add another game" and the button, centred */
-		const float h = w * 544.0f / 960.0f; const ImVec2 q(p.x + w, p.y + h);
-		const bool hov = ImGui::IsMouseHoveringRect(p, q) && !busy;
-		dl->AddRectFilled(p, q, ui::u32(ui::experimental, hov ? 0.07f : 0.035f), r);
-		dashed_box(dl, p, q, r, ui::u32(ui::experimental, hov ? 0.7f : 0.45f), em);
-		float y = p.y + (h - (mr * 2 + em * 0.6f + ts.y + em * 0.9f + bh)) * 0.5f;
-		ui::tier_mark(dl, ImVec2(p.x + w * 0.5f, y + mr), mr, 1, ui::u32(ui::experimental, 0.9f)); y += mr * 2 + em * 0.6f;
-		ImGui::PushFont(nullptr, em * 1.15f); dl->AddText(ImVec2(p.x + (w - ts.x) * 0.5f, y), ui::u32(ui::text), title); ImGui::PopFont(); y += ts.y + em * 0.9f;
-		ImGui::SetCursorScreenPos(ImVec2(p.x + (w - bw) * 0.5f, y));
-		ImGui::BeginDisabled(busy); if (ImGui::Button("+ Add a game", ImVec2(bw, 0))) g_add_open = true; ImGui::EndDisabled();
-		if (hov) ImGui::SetTooltip("%s", body);
-		ImGui::SetCursorScreenPos(p); ImGui::Dummy(ImVec2(w, h));
-	}
-	ImGui::PopID();
-}
 /* ---- a game's card: its cover (pic0), icon, name, state, one primary action */
 static std::string self_exe(void);   /* (below, with find_root) */
+static void request_ipa(const Game &g) {
+	task_start("Checking iPhoneOS SDK", "ios-sdk-check", g.id,
+		{step("Checking iPhoneOS SDK", {python_exe(), g_root + "/pipeline/ios_setup.py", "--check"})});
+	if (g_ipa_destination.empty()) {
+		const char *downloads = SDL_GetUserFolder(SDL_FOLDER_DOWNLOADS);
+		g_ipa_destination = downloads && *downloads ? std::string(downloads) + "/Nativ Exports" : g_dump + "/exports";
+	}
+}
 static void game_card(const Game &g, float w, float name_h) {
-	const float em = ImGui::GetFontSize(), pad = em * 0.9f;
-	const float img_h = w * 544.0f / 960.0f;
+	const float em = ImGui::GetFontSize(), pad = em * 1.2f;
+	const float art_limit = std::max(em * 4.0f, std::min(em * 13.0f, ImGui::GetContentRegionAvail().y - name_h - em * 11.0f));
+	const float img_h = std::min(w * 544.0f / 960.0f, art_limit);
 	const bool busy = g_task.running, mine = busy && std::find(g_task.games.begin(), g_task.games.end(), g.id) != g_task.games.end();
 	ImGui::PushID(g.id.c_str());
 	const int kind = g.tier == "enhanced" ? 0 : g.tier == "experimental" ? 1 : -1;   /* its tier mark (ui::tier_badge); none for compatible */
-	ImGui::PushStyleColor(ImGuiCol_ChildBg, ui::card); ImGui::PushStyleColor(ImGuiCol_Border, kind == 0 ? ui::with_alpha(ui::accent, 0.45f) : ui::border);
+	ImGui::PushStyleColor(ImGuiCol_ChildBg, ui::surface); ImGui::PushStyleColor(ImGuiCol_Border, ui::border);
 	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
 	ImGui::BeginChild("card", ImVec2(w, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY, ImGuiWindowFlags_NoScrollbar);
 	ImDrawList *dl = ImGui::GetWindowDrawList();
 	ImVec2 p = ImGui::GetCursorScreenPos();
 	float rounding = ImGui::GetStyle().ChildRounding;
-	Tex cover = g.cover.empty() ? Tex() : texture(g.cover), icon = g.icon.empty() ? Tex() : texture(g.icon);
+	Tex cover = g.cover.empty() ? Tex() : texture(g.cover);
 	if (cover.t) {   /* filled, not stretched: a LiveArea background is 840x500, the card 960x544 */
 		ImVec2 uv0(0, 0), uv1(1, 1); float box = w / img_h, ia = (float)cover.w / (float)cover.h;
 		if (ia > box) { uv0.x = (1 - box / ia) * 0.5f; uv1.x = 1 - uv0.x; } else { uv0.y = (1 - ia / box) * 0.5f; uv1.y = 1 - uv0.y; }
@@ -2014,22 +1969,17 @@ static void game_card(const Game &g, float w, float name_h) {
 			ImGui::SetTooltip("%s", kind == 0 ? "Enhanced with Nativ: tested with each release, with extras made for this game."
 			                                  : "Experimental: built from your copy with no game-specific work.\nIt may not start or may crash, and it comes with no support.");
 	}
-	if (icon.t) {   /* the icon over the cover's bottom-left corner */
-		float s = em * 3.0f; ImVec2 a(p.x + pad, p.y + img_h - s * 0.6f);
-		dl->AddRectFilled(ImVec2(a.x - 2, a.y - 2), ImVec2(a.x + s + 2, a.y + s + 2), ui::u32(ui::card), em * 0.5f);
-		dl->AddImageRounded(tex_ref(icon), a, ImVec2(a.x + s, a.y + s), ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, em * 0.45f);
-	}
-	ImGui::Dummy(ImVec2(w, img_h + em * 2.0f));   /* (room for the icon on every card, so they line up) */
-	/* the text block, one height on every card: name (two lines at most), state, title ID */
+	ImGui::Dummy(ImVec2(w, img_h + em * 1.1f));
+	/* Game title, preparation state and version. */
 	float y0 = ImGui::GetCursorPosY();
 	ImGui::SetCursorPosX(pad);
 	ImGui::PushTextWrapPos(w - pad);
-	ImGui::PushFont(nullptr, em * 1.15f); ImGui::TextWrapped("%s", g.name.c_str()); ImGui::PopFont();
+	ImGui::PushFont(nullptr, em * 1.55f); ImGui::TextWrapped("%s", g.name.c_str()); ImGui::PopFont();
 	ImGui::SetCursorPosY(y0 + name_h + ImGui::GetStyle().ItemSpacing.y);
 	ImGui::SetCursorPosX(pad);
 	if (mine) { ui::spinner(ui::accent); ImGui::TextDisabled("%s", task_status().c_str()); }
-	else if (g.built) { ui::dot(ui::ready); ImGui::TextUnformatted("Ready to play"); vsync_card_status(g, w - pad); }
-	else if (g.imported) { ui::dot(ui::warn); ImGui::TextUnformatted("Needs a one-time build"); }
+	else if (g.built) { ui::dot(ui::ready); ImGui::TextUnformatted("Game prepared"); vsync_card_status(g, w - pad); }
+	else if (g.imported) { ui::dot(ui::warn); ImGui::TextUnformatted("Ready for its first build"); }
 	else { ui::dot(ui::border); ImGui::TextDisabled("Not added yet"); }
 	ImGui::SetCursorPosX(pad);
 	{	/* the title id and the version: this copy's, else what the pack plays; a chip when the pack recommends another */
@@ -2049,18 +1999,18 @@ static void game_card(const Game &g, float w, float name_h) {
 		}
 	}
 	ImGui::PopTextWrapPos();
-	ImGui::Dummy(ImVec2(0, em * 0.2f));
+	ImGui::Dummy(ImVec2(0, em * .45f));
+	ImGui::SetCursorPosX(pad); ImGui::TextDisabled("iPhone / iPad");
 	ImGui::SetCursorPosX(pad);
-	float bw = w - pad * 2, more = ImGui::GetFrameHeight();
+	float bw = std::min(w - pad * 2, em * 23), more = ImGui::GetFrameHeight();
 	ImGui::BeginDisabled(busy);
-	if (g.built) { if (ui::primary_button("Play", ImVec2(bw - more - ImGui::GetStyle().ItemSpacing.x, 0))) start_play(g); ImGui::SameLine(); }
-	else if (g.unsupported) {   /* the click is the player's choice to try it: from now on it builds without the pack's hooks */
-		if (ImGui::Button("Try it anyway", ImVec2(bw - more - ImGui::GetStyle().ItemSpacing.x, 0))) start_experimental(g);
-		if (ImGui::IsItemHovered()) ImGui::SetTooltip("This version isn't one %s's game pack was made for.\nTried anyway it plays without the pack's game-specific work (hooks):\nexperimental, so it may not start or may crash, and it comes with no support.", g.name.c_str());
+	if (g.imported) {
+		if (ui::primary_button("Build IPA", ImVec2(bw - more - ImGui::GetStyle().ItemSpacing.x, 0))) request_ipa(g);
+		ImGui::SameLine();
+	} else {
+		if (ui::primary_button("Add your copy…", ImVec2(bw - more - ImGui::GetStyle().ItemSpacing.x, 0))) g_add_open = true;
 		ImGui::SameLine();
 	}
-	else if (g.imported) { if (ui::primary_button("Build", ImVec2(bw - more - ImGui::GetStyle().ItemSpacing.x, 0))) start_build(g); ImGui::SameLine(); }
-	else { if (ImGui::Button("Add your copy…", ImVec2(bw - more - ImGui::GetStyle().ItemSpacing.x, 0))) g_add_open = true; ImGui::SameLine(); }
 	ImGui::EndDisabled();
 	{	/* the "more" button: three dots, drawn (the font may have no ellipsis glyph) */
 		if (ImGui::Button("##more", ImVec2(more, 0))) ImGui::OpenPopup("more");
@@ -2072,16 +2022,12 @@ static void game_card(const Game &g, float w, float name_h) {
 	if (getenv("ATIV_SHOT") && getenv("ATIV_SHOT_UI") && std::string(getenv("ATIV_SHOT_UI")) == "more:" + g.id) ImGui::OpenPopup("more");
 	if (ImGui::BeginPopup("more")) {
 		ImGui::BeginDisabled(busy || !g.imported);
-		if (ImGui::MenuItem(g.built ? "Rebuild" : "Build")) start_build(g);
+		if (g.built && ImGui::MenuItem("Play on this computer")) start_play(g);
+		if (g.unsupported && ImGui::MenuItem("Try experimental desktop build")) start_experimental(g);
+		if (ImGui::MenuItem(g.built ? "Rebuild for this computer" : "Build for this computer")) start_build(g);
 		ImGui::EndDisabled();
 		ImGui::BeginDisabled(busy || !g.imported);
-		if (ImGui::MenuItem("Build for iPhone / iPad…")) {
-			task_start("Checking iPhoneOS SDK", "ios-sdk-check", g.id, {step("Checking iPhoneOS SDK", {python_exe(), g_root + "/pipeline/ios_setup.py", "--check"})});
-			if (g_ipa_destination.empty()) {
-				const char *downloads = SDL_GetUserFolder(SDL_FOLDER_DOWNLOADS);
-				g_ipa_destination = downloads && *downloads ? std::string(downloads) + "/Nativ Exports" : g_dump + "/exports";
-			}
-		}   /* (an iOS app: the .ipa a sideloader or Xcode installs) */
+		if (ImGui::MenuItem("Build for iPhone / iPad…")) request_ipa(g);
 		ImGui::EndDisabled();
 		if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Choose where to save the IPA for a sideloader to sign and install.\nWindows: install the iPhoneOS SDK in Setup first.\nMac: prepare the iOS toolchain with runtime/platform/ios/setup-toolchain.sh and install Xcode.\nSupports paired controllers and on-screen controls.");
 		ImGui::BeginDisabled(!g.imported);
@@ -2126,7 +2072,7 @@ static void hub_ui(SDL_Window *win) {
 		float ww = ui::wordmark(dl, ImVec2(p.x + vw + em * 0.6f, p.y), h);
 		ImGui::Dummy(ImVec2(vw + em * 0.6f + ww, h));
 	}
-	if (!narrow) { ImGui::SameLine(); ImGui::SetCursorPosY(ImGui::GetCursorPosY() + em * 0.45f); ImGui::TextDisabled("your PS Vita games, rebuilt natively"); }
+	if (!narrow) { ImGui::SameLine(); ImGui::SetCursorPosY(ImGui::GetCursorPosY() + em * 0.45f); ImGui::TextDisabled("Your games. On your iPhone."); }
 	float right = ImGui::GetWindowContentRegionMax().x;
 	float bw = ImGui::CalcTextSize("+ Add game").x + ImGui::CalcTextSize("Settings").x + ImGui::CalcTextSize("Setup").x + ImGui::GetStyle().FramePadding.x * 6 + ImGui::GetStyle().ItemSpacing.x * 2;
 	std::string fw = g_firmware ? "Firmware " + g_firmware_version : "Firmware missing";
@@ -2143,18 +2089,18 @@ static void hub_ui(SDL_Window *win) {
 	}
 	ImGui::SameLine();
 	ImGui::BeginDisabled(busy);
-	if (ui::primary_button("+ Add game")) g_add_open = true;
+	if (ImGui::Button("+ Add game")) g_add_open = true;
 	ImGui::EndDisabled();
 	ImGui::SameLine(); if (ImGui::Button("Settings")) g_settings_open = true;
 	ImGui::SameLine(); if (ImGui::Button("Setup")) { g_setup_step = 0; g_setup_open = true; }
 	ImGui::Dummy(ImVec2(0, em * 0.3f));
 
-	/* the library: a grid of cards, sized to the window */
-	const float bar_h = ImGui::GetFrameHeightWithSpacing() + em * 0.8f, drawer_h = g_drawer ? ImGui::GetContentRegionAvail().y * 0.4f : 0;
+	/* the library: searchable games and one detail panel */
+	const float bar_h = em * (busy ? 6.3f : 4.2f) + (g_ipa_completed.empty() ? 0 : em * 3), drawer_h = g_drawer ? ImGui::GetContentRegionAvail().y * 0.4f : 0;
 	ImGui::BeginChild("library", ImVec2(0, ImGui::GetContentRegionAvail().y - bar_h - drawer_h), 0);
 	int nimp = 0; for (const Game &g : g_games) nimp += g.imported;
 	ImGui::PushFont(nullptr, em * 1.15f); ImGui::TextUnformatted("Library"); ImGui::PopFont();
-	ImGui::SameLine(); ImGui::TextDisabled("%d of %zu added", nimp, g_games.size());
+	ImGui::SameLine(); ImGui::TextDisabled("%d games", nimp);
 	if (!g_firmware) {
 		ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(ui::warn.x, ui::warn.y, ui::warn.z, 0.10f));
 		ImGui::BeginChild("fwnote", ImVec2(0, 0), ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding);
@@ -2189,63 +2135,120 @@ static void hub_ui(SDL_Window *win) {
 		ImGui::Dummy(ImVec2(0, em * 2));
 		ImGui::TextDisabled("No games yet."); ImGui::TextWrapped("Add your own copy of a game — a PKG with its licence file, or a game folder — with + Add game.");
 	}
-	const float gap = em * 1.0f, min_w = em * 15.5f, avail = ImGui::GetContentRegionAvail().x;
-	int cols = (int)((avail + gap) / (min_w + gap)); if (cols < 1) cols = 1;
-	float cw = (avail - gap * (cols - 1)) / cols; if (cw > em * 24) cw = em * 24;   /* (a wide window gets more columns, not giant cards) */
-	float name_h = 0;   /* the longest name's height at this width: every card's text block lines up */
-	ImGui::PushFont(nullptr, em * 1.15f);
-	for (const Game &g : g_games) { float hh = ImGui::CalcTextSize(g.name.c_str(), nullptr, false, cw - em * 1.8f).y; if (hh > name_h) name_h = hh; }
-	ImGui::PopFont();
-	/* two sections: Enhanced with Nativ (the games Nativ ships a pack for, with their own Nativ work) and the rest, built
-	 * from the player's copy as experimental ones (a game with no pack, a version its pack doesn't play) */
-	for (int sec = 0; sec < 2; sec++) {
-		std::vector<const Game *> gs;
-		for (const Game &g : g_games) if ((g.tier == "experimental") == (sec == 1)) gs.push_back(&g);
-		if (gs.empty() && sec == 0) continue;   /* (the Experimental section always shows: it says where every other game goes) */
-		ImGui::Dummy(ImVec2(0, em * (sec ? 0.6f : 0.2f)));
-		{	/* the section's tier mark, then its heading and what it means */
-			const float r = em * 0.36f; ImVec2 c = ImGui::GetCursorScreenPos();
-			ui::tier_mark(ImGui::GetWindowDrawList(), ImVec2(c.x + r, c.y + ImGui::GetTextLineHeight() * 0.5f), r, sec, ui::u32(sec ? ui::experimental : ui::accent));
-			ImGui::Dummy(ImVec2(r * 2 + em * 0.3f, ImGui::GetTextLineHeight())); ImGui::SameLine();
+	// Keep selection by title ID: library refreshes may reorder the vector.
+	static std::string selected;
+	static char search[160] = {};
+	static bool show_catalog = false;
+	ImGui::Spacing();
+	ImGui::SetNextItemWidth(narrow ? -1 : em * 20);
+	ImGui::InputTextWithHint("##library_search", "Search games", search, sizeof search);
+	if (!narrow) ImGui::SameLine(); ImGui::Checkbox("Show supported games", &show_catalog);
+	std::string query = search;
+	std::transform(query.begin(), query.end(), query.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+	std::vector<const Game *> visible;
+	for (const Game &g : g_games) {
+		if (!show_catalog && !g.imported) continue;
+		std::string match = g.name + " " + g.id;
+		std::transform(match.begin(), match.end(), match.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+		if (query.empty() || match.find(query) != std::string::npos) visible.push_back(&g);
+	}
+	const Game *current = nullptr;
+	for (const Game *g : visible) if (g->id == selected) current = g;
+	if (!current && !visible.empty()) { current = visible.front(); selected = current->id; }
+	const float list_width = std::min(em * 19, ImGui::GetContentRegionAvail().x * .36f);
+	ImGui::BeginChild("game_list", ImVec2(narrow ? 0 : list_width, narrow ? std::max(em * 4.5f, std::min(em * 9, ImGui::GetContentRegionAvail().y * .28f)) : 0), 0);
+	for (const Game *g : visible) {
+		ImGui::PushID(g->id.c_str());
+		const ImVec2 p = ImGui::GetCursorScreenPos();
+		const float row_width = ImGui::GetContentRegionAvail().x, row_height = em * 4.5f;
+		ImGui::PushStyleColor(ImGuiCol_Header, ui::with_alpha(ui::accent, .10f));
+		if (ImGui::Selectable("##select", selected == g->id, 0, ImVec2(row_width, row_height))) { selected = g->id; current = g; }
+		ImGui::PopStyleColor();
+		if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", g->name.c_str());
+		ImDrawList *dl = ImGui::GetWindowDrawList();
+		if (selected == g->id) dl->AddRectFilled(p, ImVec2(p.x+3,p.y+row_height), ui::u32(ui::accent), 2);
+		Tex icon = texture(g->icon.empty() ? g->cover : g->icon);
+		const float art = em * 3, inset = em * .6f;
+		if (icon.t) dl->AddImageRounded(tex_ref(icon), ImVec2(p.x + inset, p.y + inset), ImVec2(p.x + inset + art, p.y + inset + art), ImVec2(0,0), ImVec2(1,1), IM_COL32_WHITE, em * .4f);
+		else dl->AddRectFilled(ImVec2(p.x + inset,p.y + inset), ImVec2(p.x + inset + art,p.y + inset + art), ui::u32(ui::card_hi), em * .4f);
+		const float tx = p.x + art + inset * 2, wrap = row_width - art - inset * 3;
+		// Bound long titles to two lines; the full title remains in the details.
+		dl->PushClipRect(ImVec2(tx,p.y), ImVec2(p.x+row_width,p.y+em*2.9f), true);
+		dl->AddText(nullptr, 0, ImVec2(tx,p.y+inset), ui::u32(ui::text), g->name.c_str(), nullptr, wrap);
+		dl->PopClipRect();
+		dl->AddText(ImVec2(tx,p.y+em*3.1f), ui::u32(ui::muted), g->imported ? g->built ? "Game prepared" : "Ready for first build" : "Add your copy");
+		ImGui::PopID();
+	}
+	if (visible.empty()) ui::muted_wrapped(query.empty() ? "Add a game to get started." : "No matching games.");
+	ImGui::EndChild();
+	if (!narrow) ImGui::SameLine();
+	ImGui::BeginChild("game_details", ImVec2(0,0), 0);
+	if (current) {
+		const float width = std::min(ImGui::GetContentRegionAvail().x, em * 43);
+		ImGui::PushFont(nullptr, em * 1.55f);
+		const float name_h = ImGui::CalcTextSize(current->name.c_str(), nullptr, false, width - em * 2.4f).y;
+		ImGui::PopFont();
+		game_card(*current, width, name_h);
+		ImGui::Spacing();
+		ui::muted_wrapped("Export an IPA, then sign and install it with your preferred sideloading tool.");
+		if (current->built) {
+			ImGui::BeginDisabled(busy);
+			if (ImGui::TextLink("Play on this computer")) start_play(*current);
+			ImGui::EndDisabled();
 		}
-		ImGui::TextColored(sec ? ui::experimental : ui::accent, "%s", sec ? "Experimental" : "Enhanced with Nativ"); ImGui::SameLine();
-		ImGui::TextDisabled(sec ? "built from your copy with no game-specific work, and no support" : "tested with each release, with extras made for each game");
-		ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(gap, gap));
-		for (size_t i = 0; i < gs.size(); i++) {
-			if (i % cols) ImGui::SameLine();
-			ImGui::BeginGroup(); game_card(*gs[i], cw, name_h); ImGui::EndGroup();
-		}
-		if (sec == 1) {   /* where any other game goes: a banner while there's none, then a tile after them */
-			if (gs.empty()) add_slot(cw * cols + gap * (cols - 1), true, busy);
-			else { if (gs.size() % cols) ImGui::SameLine(); add_slot(cw, false, busy); }
-		}
-		ImGui::PopStyleVar();
+	} else {
+		ui::heading("Your next game, on iPhone.", em * 1.5f);
+		ui::muted_wrapped("Add a Vita game, build an IPA, and take it with you.");
+		ImGui::BeginDisabled(busy);
+		if (ui::primary_button("Add a game")) g_add_open = true;
+		ImGui::EndDisabled();
 	}
 	ImGui::EndChild();
 
-	/* the activity bar: what's running (its step), the last failure, the log on demand */
+	ImGui::EndChild();
+
+	/* Activity stays compact; detailed output is available on demand. */
 	ImGui::Separator();
-	ImGui::Dummy(ImVec2(0, em * 0.1f));
-	if (busy || !g_failed.empty()) task_line(); else { ui::dot(ui::border); ImGui::TextDisabled("Nothing running"); }
-	{
-		const ImGuiStyle &sty = ImGui::GetStyle();
-		float lw = ImGui::CalcTextSize(g_drawer ? "Hide log" : "Show log").x + sty.FramePadding.x * 2, cw2 = busy ? ImGui::CalcTextSize("Cancel").x + sty.FramePadding.x * 2 + sty.ItemSpacing.x : 0;
-		const bool tip = !busy && !narrow; const float sw = tip ? ImGui::CalcTextSize("Support Nativ").x + sty.ItemSpacing.x * 3 : 0;
-		ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - lw - cw2 - sw);
-		if (tip) {   /* a quiet link to the developer's tip jar: never a popup, never in a game */
-			ImGui::AlignTextToFramePadding(); ImGui::PushStyleColor(ImGuiCol_TextLink, ui::muted);
-			if (ImGui::TextLink("Support Nativ")) SDL_OpenURL(SUPPORT_PAGE);
-			ImGui::PopStyleColor();
-			if (ImGui::IsItemHovered()) ImGui::SetTooltip("Nativ is free. If you'd like to support its development, you can leave a tip on Ko-fi.");
-			ImGui::SameLine(0, sty.ItemSpacing.x * 2);
-		}
+	ImGui::Dummy(ImVec2(0, em * .35f));
+	const float activity_y = ImGui::GetCursorPosY();
+	const float controls = ImGui::CalcTextSize(g_drawer ? "Hide log" : "Build log").x + ImGui::GetStyle().FramePadding.x * 2
+		+ (busy ? ImGui::CalcTextSize("Cancel").x + ImGui::GetStyle().FramePadding.x * 2 + ImGui::GetStyle().ItemSpacing.x : 0);
+	const float status_width = std::max(em * 4, ImGui::GetContentRegionAvail().x - controls - em);
+	ImGui::BeginChild("activity_status", ImVec2(status_width, em * (busy ? 4.5f : 2.5f)), 0, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+	if (busy) {
+		ui::spinner(ui::accent); ImGui::TextUnformatted(g_task.name.c_str());
+		ui::muted_wrapped(task_status().c_str());
+	} else if (!g_failed.empty()) {
+		ImGui::TextColored(ui::error, "This step didn't finish");
+		if (ImGui::TextLink("See the build log")) g_drawer = true;
+	} else if (!g_ipa_completed.empty()) {
+		ImGui::TextColored(ui::ready, "Your IPA is ready");
+		ImGui::TextDisabled("Sign and install it on your device.");
+	} else {
+		ImGui::TextUnformatted("Ready when you are");
+		ImGui::TextDisabled("Select a game to build for iPhone or iPad.");
 	}
+	ImGui::EndChild();
+	ImGui::SameLine(); ImGui::SetCursorPosY(activity_y);
 	if (busy) { if (ImGui::Button("Cancel")) task_cancel(); ImGui::SameLine(); }
-	if (ImGui::Button(g_drawer ? "Hide log" : "Show log")) g_drawer = !g_drawer;
+	if (ImGui::Button(g_drawer ? "Hide log" : "Build log")) g_drawer = !g_drawer;
+	ImGui::SetCursorPosY(activity_y + em * (busy ? 4.5f : 2.5f));
+	if (busy) {
+		const ImVec2 p = ImGui::GetCursorScreenPos();
+		const float width = ImGui::GetContentRegionAvail().x, h = 3;
+		ImDrawList *dl = ImGui::GetWindowDrawList();
+		dl->AddRectFilled(p, ImVec2(p.x+width,p.y+h), ui::u32(ui::border), 2);
+		const float t = (SDL_GetTicks() % 1800) / 1800.f, segment = width * .22f;
+		const float x = p.x - segment + t * (width + segment);
+		dl->PushClipRect(p,ImVec2(p.x+width,p.y+h),true);
+		dl->AddRectFilled(ImVec2(x,p.y),ImVec2(x+segment,p.y+h),ui::u32(ui::accent),2);
+		dl->PopClipRect(); ImGui::Dummy(ImVec2(width,h));
+	}
 	if (!g_ipa_completed.empty()) {
 		if (ImGui::Button("Open export folder")) open_folder(g_ipa_completed);
-		ImGui::SameLine(); ImGui::TextWrapped("IPA exported to %s", g_ipa_completed.c_str());
+		if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", g_ipa_completed.c_str());
 	}
+
 	if (g_drawer) {
 		if (ImGui::Button("Copy log")) {
 			std::string copy; { std::lock_guard<std::mutex> l(g_log_lock); copy = g_log; }
@@ -2261,12 +2264,16 @@ static void hub_ui(SDL_Window *win) {
 	}
 
 	if (!g_ipa_game.empty() && !ImGui::IsPopupOpen("Export for iPhone / iPad")) ImGui::OpenPopup("Export for iPhone / iPad");
-	ImGui::SetNextWindowSize(ImVec2(38 * em, 0), ImGuiCond_Appearing);
-	if (ImGui::BeginPopupModal("Export for iPhone / iPad", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-		ImGui::TextWrapped("Choose where to save the IPA. Use your sideloader to sign and install it.");
+	ImGui::SetNextWindowSize(ImVec2(std::min(38 * em, vp->WorkSize.x * .94f), 0), ImGuiCond_Appearing);
+	ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * .5f, vp->WorkPos.y + vp->WorkSize.y * .5f), ImGuiCond_Appearing, ImVec2(.5f,.5f));
+	if (ImGui::BeginPopupModal("Export for iPhone / iPad", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
+		ui::heading("Build IPA", em * 1.55f);
+		for (const Game &g : g_games) if (g.id == g_ipa_game) ImGui::TextWrapped("%s", g.name.c_str());
+		ImGui::Spacing();
+		ui::muted_wrapped("Choose the export folder for your iPhone / iPad app.");
 		if (path_row("##ipa_destination", g_ipa_destination, "Export folder")) pick_folder(win, &g_ipa_destination);
 		ImGui::BeginDisabled(g_task.running || g_ipa_destination.empty());
-		if (ImGui::Button("Export IPA")) {
+		if (ui::primary_button("Build IPA")) {
 			for (const Game &g : g_games) if (g.id == g_ipa_game) { start_ipa(g, g_ipa_destination); break; }
 			g_ipa_game.clear(); ImGui::CloseCurrentPopup();
 		}
@@ -2552,6 +2559,13 @@ int main(int argc, char **argv) {
 		g_add_open = ui_sel == "add" || ui_sel == "add:vita"; g_open_vita_popup = ui_sel == "add:vita";
 		if (const char *f = getenv("ATIV_SHOT_SCAN")) { scan_load(f); g_add_kind = 0; g_scan_path = "/Volumes/Vita/ux0"; }
 		g_drawer = ui_sel == "log";
+		if (ui_sel == "building" || ui_sel == "building-log") { // Render-only fixture: no process is started.
+			g_task.running = true; g_task.kind = "ipa"; g_task.name = "Building your iPhone / iPad app";
+			g_log = "\n@@ Compiling game code for iPhone\nCompiling generated game code…\n";
+			g_drawer = ui_sel == "building-log";
+		}
+		if (ui_sel == "export") for (const Game &g : g_games) if (g.imported) { g_ipa_game = g.id; g_ipa_destination = g_dump + "/exports"; break; }
+
 		g_sac_open = ui_sel.rfind("sac", 0) == 0; g_sac_game = "PCSE00640"; g_sac_rebuilt = ui_sel == "sac:again";
 		g_settings_open = ui_sel.rfind("settings", 0) == 0; if (g_settings_open && ui_sel.size() > 9) g_settings_tab = atoi(ui_sel.c_str() + 9);
 		if (ui_sel.rfind("game:", 0) == 0) g_game_settings = ui_sel.substr(5);
