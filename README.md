@@ -10,6 +10,20 @@ Experimental iPhone and iPad builds are available from macOS with Xcode or Windo
 `./vitarecomp ipa <title>` creates an app for sideloading, with on-screen controls or a paired controller.
 See [iPhone and iPad setup](docs/developers.md#iphone-and-ipad).
 
+## Running on iPhone
+
+Need for Speed: Most Wanted (`PCSB00183`) and LittleBigPlanet PS Vita: Marvel Super Hero Edition (`PCSF00516`)
+have been tested on iPhone. Both currently use experimental game packs, separate from the Enhanced games listed below.
+The iOS and Windows IPA export work is on the [iOS/Windows branch](https://github.com/tanner02/nativ/tree/codex/windows-ipa).
+
+### Need for Speed: Most Wanted
+
+![Need for Speed: Most Wanted running on iPhone with on-screen Vita controls](assets/screenshots/ios-nfs-most-wanted.png)
+
+### LittleBigPlanet PS Vita
+
+![LittleBigPlanet PS Vita: Marvel Super Hero Edition running on iPhone with on-screen Vita controls](assets/screenshots/ios-littlebigplanet.png)
+
 ## How it works
 
 A Vita game is ARM code written against Sony's system software. Nativ handles the two separately.
