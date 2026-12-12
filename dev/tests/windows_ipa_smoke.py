@@ -33,6 +33,9 @@ assert (magic, cpu, kind) == (0xfeedfacf, 0x100000c, 2)
 # The exported runtime advertises phone motion: verify it links the bridge.
 assert b'/System/Library/Frameworks/CoreMotion.framework/CoreMotion' in binary
 assert b'_ios_motion_init' in binary and b'_ios_motion_poll' in binary
+# Exercise the release default, not an opt-in environment variable.
+assert b'/System/Library/Frameworks/SwiftUI.framework/SwiftUI' in binary
+assert b'_nativ_menu_present' in binary and b'_nativ_ios_menu_sync' in binary
 (folder/'game.img').write_bytes(bytes(4096))
 app0 = folder/'fs/app0'; app0.mkdir(parents=True, exist_ok=True)
 (app0/'synthetic.txt').write_text('Synthetic data. No game or firmware.')

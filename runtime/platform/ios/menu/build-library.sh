@@ -13,6 +13,7 @@ xcrun --sdk "$SDKNAME" swiftc -parse-as-library -O -whole-module-optimization \
     -target "$TARGET" -sdk "$SDK" -module-name NativMenu \
     -import-objc-header "$HERE/MenuBridge.h" -emit-object "$HERE/NativMenu.swift" -o "$OUT/NativMenu.o"
 xcrun libtool -static -o "$OUT/libNativMenu.a" "$OUT/NativMenu.o"
+rm "$OUT/NativMenu.o"
 cp "$HERE/MenuBridge.h" "$OUT/MenuBridge.h"
 SWIFT_LIB="$(dirname "$(xcrun --find swiftc)")/../lib/swift/$SDKNAME"
 mkdir -p "$OUT/compat"

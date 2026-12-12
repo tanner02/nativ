@@ -42,6 +42,12 @@ NATIV_DIST_BUILT=0 "$PYX" "$ROOT/pipeline/vitarecomp.py" dist "$OUT"   # (the la
 mkdir -p "$OUT/toolchain"
 for d in SDL3 spirv-cross ffmpeg; do rsync -a --delete --exclude cmake --exclude pkgconfig --exclude 'libSDL3_test.a' "$MT/$d/" "$OUT/toolchain/$d/"; done
 
+# The native iOS menu is an arm64 device library on both Intel and Apple silicon hosts.
+# Full Xcode is required by release builds; desktop-only source installs may use CLT.
+if xcrun --sdk iphoneos --show-sdk-path >/dev/null 2>&1; then
+  bash "$ROOT/runtime/platform/ios/menu/build-library.sh" "$OUT/ios-menu"
+fi
+
 # Python
 if [[ ! -x $OUT/python/bin/python3 || "$("$OUT/python/bin/python3" -c 'import platform; print(platform.python_version())')" != "$PY_VER" ]]; then
   DL=$MT/dl; A=cpython-$PY_VER+$PY_REL-${PY_ARCH}-apple-darwin-install_only.tar.gz

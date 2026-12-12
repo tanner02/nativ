@@ -5,7 +5,7 @@ import sys
 import tempfile
 import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[4]))
-from swiftui_menu import link_flags
+from swiftui_menu import link_flags, bundle_directory
 
 class BundleTest(unittest.TestCase):
     def setUp(self):
@@ -19,6 +19,12 @@ class BundleTest(unittest.TestCase):
         self.save()
     def save(self): (self.menu/'manifest.json').write_text(json.dumps(self.manifest))
     def flags(self): return link_flags(self.menu,self.sdk,'arm64','iphoneos')
+    def test_packaged_menu_and_override_selection(self):
+        self.assertEqual(bundle_directory(self.root/'toolchain', self.root), self.root/'ios-menu')
+        self.assertEqual(bundle_directory(self.root/'toolchain', self.root, self.menu), self.menu)
+        menu=self.root/'toolchain/NativMenu';menu.mkdir(parents=True)
+        (menu/'manifest.json').write_text('{}')
+        self.assertEqual(bundle_directory(self.root/'toolchain', self.root),menu)
     def test_valid_bundle_needs_no_swift_compiler(self):
         flags=self.flags();self.assertIn(str(self.menu/'libNativMenu.a'),flags);self.assertIn('SwiftUI',flags)
         self.assertFalse(any('swiftc' in f for f in flags))

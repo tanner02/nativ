@@ -24,7 +24,7 @@ exporter's toolchain:
 
 ```sh
 bash runtime/platform/ios/menu/build-library.sh /path/to/ios-toolchain/NativMenu
-RECOMP_SWIFTUI_MENU=1 ATIV_SWIFTUI_MENU=/path/to/NativMenu \
+ATIV_SWIFTUI_MENU=/path/to/NativMenu \
   python3 pipeline/vitarecomp.py ipa PCSB00183 --out /path/to/export
 ```
 
@@ -33,7 +33,9 @@ archive and included compatibility archives with its existing LLVM linker. It
 does not run Swift or require Xcode. Its iPhoneOS SDK must be at least as new as
 the library's build SDK. The device deployment target remains iOS 15.
 
-This remains opt-in while the complete Windows export path is validated.
+The native menu is enabled by default for iOS exports. Release downloads include
+the precompiled library; the iOS toolchain setup script builds it for source users.
+`RECOMP_SWIFTUI_MENU=0` selects the legacy menu for diagnostics.
 The manifest verifies hashes, architecture, SDK and bridge ABI; the earlier ABI-1
 prototype library is rejected. Rebuild the library for SwiftUI/ABI changes.
 

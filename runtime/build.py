@@ -297,11 +297,11 @@ def main(argv):
         # LLVM-MinGW's libc++ headers are configured for Windows threads. Use the
         # SDK's Apple libc++ headers to match the iOS libraries and system ABI.
         CXXFLAGS += ["-nostdinc++", "-isystem", os.path.join(windows_sdk, "usr", "include", "c++", "v1")]
-    NATIVE_MENU = IOS and ENV.get("RECOMP_SWIFTUI_MENU") == "1"
+    NATIVE_MENU = IOS and ENV.get("RECOMP_SWIFTUI_MENU") != "0"
     native_menu_libs = []
     if NATIVE_MENU:
-        from swiftui_menu import link_flags
-        menu_dir = ENV.get("ATIV_SWIFTUI_MENU") or os.path.join(IT, "NativMenu")
+        from swiftui_menu import link_flags, bundle_directory
+        menu_dir = bundle_directory(IT, ROOT, ENV.get("ATIV_SWIFTUI_MENU"))
         try: native_menu_libs = link_flags(menu_dir, sdk[0], ARCH, SDKNAME)
         except ValueError as exc: die(str(exc))
         CXXFLAGS += ["-DRECOMP_SWIFTUI_MENU"]

@@ -3,6 +3,12 @@ import hashlib
 import json
 from pathlib import Path
 
+def bundle_directory(toolchain, root, override=None):
+    if override:
+        return Path(override)
+    candidate = Path(toolchain) / 'NativMenu'
+    return candidate if (candidate / 'manifest.json').is_file() else Path(root) / 'ios-menu'
+
 def version(value):
     parts = tuple(int(part) for part in str(value).split('.'))
     return parts + (0,) * max(0, 3 - len(parts))
@@ -28,6 +34,6 @@ def link_flags(directory, sdk, architecture, platform):
             if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
                 raise ValueError(f'{name} does not match its manifest')
     except (OSError, KeyError, TypeError, ValueError) as exc:
-        raise ValueError(f'SwiftUI menu at {root}: {exc}') from exc
+        raise ValueError(f'SwiftUI menu at {root}: {exc}. Install the current iOS library bundle or run runtime/platform/ios/setup-toolchain.sh on macOS.') from exc
     return [str(root / 'libNativMenu.a'), '-L' + str(root / 'compat'),
             '-L' + str(sdk / 'usr/lib/swift'), '-framework', 'SwiftUI']

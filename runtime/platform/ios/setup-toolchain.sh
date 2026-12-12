@@ -8,6 +8,7 @@
 #   setup-toolchain.sh            on a Mac with Xcode (the iOS platform installed: `xcodebuild -downloadPlatform iOS`), cmake and
 #                                 make or ninja (Homebrew's); built here once
 set -euo pipefail
+HERE=$(cd -- "$(dirname -- "$0")" && pwd)
 SDL=3.4.16
 SDL_SHA=7322236cd12090c3eb40b9728be4d49c76f66ad17d04369584d4ecad5cf77c68
 SPIRV_CROSS=vulkan-sdk-1.4.363.0
@@ -74,5 +75,6 @@ mkdir -p spirv-cross/share/licenses ffmpeg/share/licenses
 cp spirv-src/LICENSE spirv-cross/share/licenses/LICENSE
 cp ffmpeg-src/LICENSE.md ffmpeg-src/COPYING.LGPLv2.1 ffmpeg/share/licenses/
 printf 'FFmpeg %s (LGPL 2.1 or later), unmodified: https://ffmpeg.org/releases/ffmpeg-%s.tar.xz\nbuilt by runtime/platform/ios/setup-toolchain.sh with only the H.264, AAC and MP3 decoders and the H.264 and HEVC parsers enabled.\n' "$FFMPEG" "$FFMPEG" > ffmpeg/share/licenses/SOURCE.txt
+bash "$HERE/menu/build-library.sh" "$D/NativMenu" "$SDKNAME" "$ARCH"
 ok() { [[ -f $1 ]] && echo built || echo MISSING; }
 echo "toolchain: $D ($SDKNAME $MIN, $ARCH; SDL3 $SDL $(ok SDL3/lib/libSDL3.a); SPIRV-Cross $SPIRV_CROSS $(ok spirv-cross/lib/libspirv-cross-c.a); FFmpeg $FFMPEG $(ok ffmpeg/lib/libavcodec.a))"
