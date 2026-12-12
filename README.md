@@ -6,6 +6,20 @@ Project Nativ turns PS Vita games into native programs for macOS, Linux and Wind
 game. The tools recompile it on your machine, and it runs like any other program, with extras the Vita never had:
 higher resolutions, wider screens, 60 fps and mouse aiming, depending on the game.
 
+## Running on iPhone
+
+Need for Speed: Most Wanted (`PCSB00183`) and LittleBigPlanet PS Vita: Marvel Super Hero Edition (`PCSF00516`)
+have been tested on iPhone. Both currently use experimental game packs, separate from the Enhanced games listed below.
+The iOS and Windows IPA export work is on the [iOS/Windows branch](https://github.com/tanner02/nativ/tree/codex/windows-ipa).
+
+### Need for Speed: Most Wanted
+
+![Need for Speed: Most Wanted running on iPhone with on-screen Vita controls](assets/screenshots/ios-nfs-most-wanted.png)
+
+### LittleBigPlanet PS Vita
+
+![LittleBigPlanet PS Vita: Marvel Super Hero Edition running on iPhone with on-screen Vita controls](assets/screenshots/ios-littlebigplanet.png)
+
 ## How it works
 
 A Vita game is ARM code written against Sony's system software. Nativ handles the two separately.
