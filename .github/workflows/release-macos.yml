@@ -28,6 +28,7 @@ jobs:
       RELEASE_TAG: ${{ inputs.tag }}
       NATIV_RELEASES: tanner02/nativ
       ATIV_MAC_TOOLCHAIN: ${{ github.workspace }}/mac-toolchain
+      DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
     steps:
       - name: Validate tag
         run: '[[ "$RELEASE_TAG" =~ ^ios-v[0-9]+\.[0-9]+\.[0-9]+$ ]]'
